@@ -1,0 +1,11 @@
+node_modules
+.next
+.git
+*.md
+dummy.mp4
+test*.js
+test*.mp4
+get_models.js
+public/uploads
+public/outputs
+data

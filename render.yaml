@@ -1,0 +1,44 @@
+# render.yaml — Render Infrastructure-as-Code Blueprint
+# Connects your GitHub repo to automatically deploy:
+#   1. A Web Service (Next.js UI + API)
+#   2. A Background Worker (Cron automation daemon)
+#   3. A Persistent Disk (shared storage for videos and database)
+
+services:
+  # ── Web Service: Next.js Dashboard & API ──
+  - type: web
+    name: viral-hooks-web
+    runtime: docker
+    dockerfilePath: ./Dockerfile
+    plan: starter
+    envVars:
+      - key: STORAGE_DIR
+        value: /data
+      - key: NODE_ENV
+        value: production
+    disk:
+      name: viral-hooks-storage
+      mountPath: /data
+      sizeGB: 10
+
+  # ── Background Worker: Cron Automation Daemon ──
+  - type: worker
+    name: viral-hooks-worker
+    runtime: docker
+    dockerfilePath: ./Dockerfile
+    dockerCommand: node automation-worker.js
+    plan: starter
+    envVars:
+      - key: STORAGE_DIR
+        value: /data
+      - key: API_HOST
+        fromService:
+          type: web
+          name: viral-hooks-web
+          property: hostport
+      - key: NODE_ENV
+        value: production
+    disk:
+      name: viral-hooks-storage
+      mountPath: /data
+      sizeGB: 10
