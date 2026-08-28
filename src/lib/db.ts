@@ -21,6 +21,10 @@ export interface DbState {
     quality: "standard" | "high";
     watermark: string;
     autoZoom: boolean;
+    deepgramApiKey?: string;
+    enableSilenceRemoval?: boolean;
+    enableFaceTracking?: boolean;
+    enableHormoziSubs?: boolean;
   };
   queue: {
     id: string;
@@ -51,7 +55,11 @@ const DEFAULT_STATE: DbState = {
     enhance: true,
     quality: "standard",
     watermark: "",
-    autoZoom: false
+    autoZoom: false,
+    deepgramApiKey: "",
+    enableSilenceRemoval: true,
+    enableFaceTracking: false,
+    enableHormoziSubs: false
   },
   queue: []
 };

@@ -4,11 +4,11 @@ import { useState, useEffect, useRef, useCallback } from "react";
 import { 
   UploadCloud, Loader2, Download, BrainCircuit, Cpu, Type, Sparkles, Moon, Sun, 
   Play, X, Scissors, Check, LayoutDashboard, ListVideo, Library, Settings as SettingsIcon, 
-  Menu, FileVideo, Plus, Video, Wand2
+  Menu, FileVideo, Plus, Video, Wand2, Palette
 } from "lucide-react";
 import { motion, AnimatePresence } from "framer-motion";
 
-type Tab = "dashboard" | "create" | "queue" | "library" | "settings";
+type Tab = "dashboard" | "create" | "studio" | "queue" | "library" | "settings";
 type CaptionStyle = "none" | "bold" | "boxed" | "minimal";
 
 interface QueueItem {
@@ -33,17 +33,53 @@ export default function Home() {
   const [createPlatform, setCreatePlatform] = useState("vertical");
   const [createQuality, setCreateQuality] = useState("standard");
   const [createAutoZoom, setCreateAutoZoom] = useState(false);
+  const [createSilenceRemoval, setCreateSilenceRemoval] = useState(true);
+  const [createFaceTracking, setCreateFaceTracking] = useState(false);
+  const [createHormoziSubs, setCreateHormoziSubs] = useState(false);
   const [isProcessing, setIsProcessing] = useState(false);
   const [processProgress, setProcessProgress] = useState("");
   const [generatedClips, setGeneratedClips] = useState<{ url: string; reason: string }[]>([]);
   const [createError, setCreateError] = useState<string | null>(null);
 
+  // ── Manual Create State ──
+  const [isUploading, setIsUploading] = useState(false);
+  const [clips, setClips] = useState<{ url: string; reason: string }[]>([]);
+  const [error, setError] = useState<string | null>(null);
+  const [progress, setProgress] = useState("");
+
+  // ── Pro Studio State ──
+  const [studioFile, setStudioFile] = useState<File | null>(null);
+  const [studioFileUrl, setStudioFileUrl] = useState<string | null>(null);
+  const [studioStartTime, setStudioStartTime] = useState("0");
+  const [studioEndTime, setStudioEndTime] = useState("");
+  const [studioCrop, setStudioCrop] = useState("none");
+  const [studioText, setStudioText] = useState("");
+  const [studioFilter, setStudioFilter] = useState("none");
+  const [studioNormalizeAudio, setStudioNormalizeAudio] = useState(true);
+  const [studioSpeed, setStudioSpeed] = useState("1.0");
+  const [studioFadeIn, setStudioFadeIn] = useState(false);
+  const [studioFadeOut, setStudioFadeOut] = useState(false);
+  const [studioVolume, setStudioVolume] = useState("100");
+  const [studioBrightness, setStudioBrightness] = useState("0");
+  const [studioContrast, setStudioContrast] = useState("1.0");
+  const [studioSaturation, setStudioSaturation] = useState("1.0");
+  const [studioPipFile, setStudioPipFile] = useState<File | null>(null);
+  const [studioPipFileUrl, setStudioPipFileUrl] = useState<string | null>(null);
+  const [studioPipPosition, setStudioPipPosition] = useState<"top" | "bottom">("bottom");
+  const [studioLogoFile, setStudioLogoFile] = useState<File | null>(null);
+  const [studioLogoPosition, setStudioLogoPosition] = useState("top-right");
+  const [studioKenBurns, setStudioKenBurns] = useState(false);
+  const [studioAudioTrack, setStudioAudioTrack] = useState<File | null>(null);
+  const [studioAudioTrackVol, setStudioAudioTrackVol] = useState("50");
+  const [studioProcessing, setStudioProcessing] = useState(false);
+  const [studioOutput, setStudioOutput] = useState<string | null>(null);
+  const [studioAnalyzing, setStudioAnalyzing] = useState(false);
+  const [studioMeta, setStudioMeta] = useState<any>(null);
+  const [studioWaveform, setStudioWaveform] = useState<string | null>(null);
+  const [studioAudioUrl, setStudioAudioUrl] = useState<string | null>(null);
+  const [studioThumbnails, setStudioThumbnails] = useState<string[]>([]);
   // ── Automation Queue State ──
   const [queue, setQueue] = useState<QueueItem[]>([]);
-  const [isUploading, setIsUploading] = useState(false);
-  
-  // ── Library State ──
-  const [clips, setClips] = useState<{ id: string; url: string; reason: string }[]>([]);
   
   // ── Schedule Config State ──
   const [scheduleDays, setScheduleDays] = useState<number[]>([1]);
@@ -63,6 +99,11 @@ export default function Home() {
   const [quality, setQuality] = useState("standard");
   const [watermark, setWatermark] = useState("");
   const [autoZoom, setAutoZoom] = useState(false);
+  const [deepgramApiKey, setDeepgramApiKey] = useState("");
+  const [enableSilenceRemoval, setEnableSilenceRemoval] = useState(true);
+  const [enableFaceTracking, setEnableFaceTracking] = useState(false);
+  const [enableHormoziSubs, setEnableHormoziSubs] = useState(false);
+  const [bgMusicUrl, setBgMusicUrl] = useState("");
 
   const [toast, setToast] = useState<{ message: string; type: "success" | "error" | "info" } | null>(null);
 
@@ -99,8 +140,12 @@ export default function Home() {
             setPlatform(data.globalSettings.platform);
             setEnhance(data.globalSettings.enhance);
             setQuality(data.globalSettings.quality);
-            setWatermark(data.globalSettings.watermark);
-            setAutoZoom(data.globalSettings.autoZoom);
+            setWatermark(data.globalSettings.watermark || "");
+            setAutoZoom(data.globalSettings.autoZoom || false);
+            setDeepgramApiKey(data.globalSettings.deepgramApiKey || "");
+            setEnableSilenceRemoval(data.globalSettings.enableSilenceRemoval ?? true);
+            setEnableFaceTracking(data.globalSettings.enableFaceTracking ?? false);
+            setEnableHormoziSubs(data.globalSettings.enableHormoziSubs ?? false);
           }
         }
       } catch (err) {}
@@ -124,12 +169,96 @@ export default function Home() {
             daysOfWeek: scheduleDays, time: scheduleTime,
             postToYouTube, postToTikTok, postToInstagram
           },
-          globalSettings: { mode, captionStyle, platform, enhance, quality, watermark, autoZoom }
+          globalSettings: { 
+            mode, captionStyle, platform, enhance, quality, watermark, autoZoom,
+            deepgramApiKey, enableSilenceRemoval, enableFaceTracking, enableHormoziSubs
+          }
         })
       });
       setToast({ message: "Settings saved successfully!", type: "success" });
     } catch (err) {
       setToast({ message: "Failed to save settings.", type: "error" });
+    }
+  };
+
+  // ── Studio: Analyze uploaded video (split tracks) ──
+  const analyzeStudioVideo = async (file: File) => {
+    setStudioAnalyzing(true);
+    setStudioMeta(null);
+    setStudioWaveform(null);
+    setStudioAudioUrl(null);
+    setStudioThumbnails([]);
+    setStudioOutput(null);
+
+    const formData = new FormData();
+    formData.append("video", file);
+
+    try {
+      const res = await fetch("/api/studio/analyze", { method: "POST", body: formData });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error);
+
+      setStudioMeta(data.metadata);
+      setStudioWaveform(data.waveform);
+      setStudioAudioUrl(data.audio);
+      setStudioThumbnails(data.thumbnails || []);
+      // Auto-fill end time with video duration
+      if (data.metadata?.duration) {
+        setStudioEndTime(String(data.metadata.duration));
+      }
+      setToast({ message: "Video analyzed — tracks split!", type: "success" });
+    } catch (err: any) {
+      setToast({ message: err.message || "Analysis failed", type: "error" });
+    } finally {
+      setStudioAnalyzing(false);
+    }
+  };
+
+  // ── Studio Processing ──
+  const processStudioVideo = async () => {
+    if (!studioFile) return;
+    setStudioProcessing(true);
+    setStudioOutput(null);
+    setError(null);
+    
+    const formData = new FormData();
+    formData.append("video", studioFile);
+    formData.append("startTime", studioStartTime);
+    formData.append("endTime", studioEndTime);
+    formData.append("crop", studioCrop);
+    formData.append("textOverlay", studioText);
+    formData.append("filter", studioFilter);
+    formData.append("normalizeAudio", studioNormalizeAudio.toString());
+    formData.append("speed", studioSpeed);
+    formData.append("fadeIn", studioFadeIn.toString());
+    formData.append("fadeOut", studioFadeOut.toString());
+    formData.append("volume", studioVolume);
+    formData.append("brightness", studioBrightness);
+    formData.append("contrast", studioContrast);
+    formData.append("saturation", studioSaturation);
+    formData.append("kenBurns", studioKenBurns.toString());
+    formData.append("pipPosition", studioPipPosition);
+    formData.append("logoPosition", studioLogoPosition);
+    formData.append("audioTrackVol", studioAudioTrackVol);
+    if (studioPipFile) formData.append("pipVideo", studioPipFile);
+    if (studioLogoFile) formData.append("logo", studioLogoFile);
+    if (studioAudioTrack) formData.append("audioTrack", studioAudioTrack);
+    try {
+      const res = await fetch("/api/studio", {
+        method: "POST",
+        body: formData,
+      });
+
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error);
+      
+      setStudioOutput(data.url);
+      setToast({ message: "Pro render complete!", type: "success" });
+    } catch (err: any) {
+      setError(err.message || "Failed to process video");
+      setToast({ message: "Render failed", type: "error" });
+    } finally {
+      setStudioProcessing(false);
     }
   };
 
@@ -169,6 +298,9 @@ export default function Home() {
     formData.append("enhance", createEnhance.toString());
     formData.append("quality", createQuality);
     formData.append("autoZoom", createAutoZoom.toString());
+    formData.append("silenceRemoval", createSilenceRemoval.toString());
+    formData.append("faceTracking", createFaceTracking.toString());
+    formData.append("hormoziSubs", createHormoziSubs.toString());
 
     try {
       const response = await fetch("/api/process-video", { method: "POST", body: formData });
@@ -273,6 +405,7 @@ export default function Home() {
             {[
               { id: "dashboard", icon: LayoutDashboard, label: "Dashboard" },
               { id: "create", icon: Wand2, label: "Create Shorts" },
+              { id: "studio", icon: Palette, label: "Pro Studio" },
             ].map((item) => (
               <button key={item.id} onClick={() => setActiveTab(item.id as Tab)}
                 className={`w-full flex items-center px-4 py-3 rounded-xl font-bold text-sm transition-all ${
@@ -408,6 +541,24 @@ export default function Home() {
                           }`}>
                           {createAutoZoom ? "Auto-Zoom ON 🔍" : "Auto-Zoom OFF"}
                         </button>
+                        <button onClick={() => setCreateSilenceRemoval(!createSilenceRemoval)}
+                          className={`w-full p-3 rounded-xl text-sm font-bold transition-all border ${
+                            createSilenceRemoval ? "border-green-500/50 bg-green-500/10 text-green-600" : "border-gray-200 dark:border-gray-800 bg-gray-50 dark:bg-black text-gray-500"
+                          }`}>
+                          {createSilenceRemoval ? "Jump-Cuts (Silence Removal) ON ✂️" : "Jump-Cuts OFF"}
+                        </button>
+                        <button onClick={() => setCreateFaceTracking(!createFaceTracking)}
+                          className={`w-full p-3 rounded-xl text-sm font-bold transition-all border ${
+                            createFaceTracking ? "border-blue-500/50 bg-blue-500/10 text-blue-600" : "border-gray-200 dark:border-gray-800 bg-gray-50 dark:bg-black text-gray-500"
+                          }`}>
+                          {createFaceTracking ? "AI Face Tracking ON 👤" : "AI Face Tracking OFF"}
+                        </button>
+                        <button onClick={() => setCreateHormoziSubs(!createHormoziSubs)}
+                          className={`w-full p-3 rounded-xl text-sm font-bold transition-all border ${
+                            createHormoziSubs ? "border-purple-500/50 bg-purple-500/10 text-purple-600" : "border-gray-200 dark:border-gray-800 bg-gray-50 dark:bg-black text-gray-500"
+                          }`}>
+                          {createHormoziSubs ? "Hormozi AI Subs ON 💬" : "Hormozi AI Subs OFF"}
+                        </button>
                         <select value={createQuality} onChange={(e) => setCreateQuality(e.target.value)}
                           className="w-full bg-gray-50 dark:bg-black border border-gray-200 dark:border-gray-800 rounded-xl p-3 text-sm font-bold">
                           <option value="standard">Standard Quality</option>
@@ -494,6 +645,325 @@ export default function Home() {
                     </div>
                   </div>
                 )}
+              </motion.div>
+            )}
+
+            {/* ── PRO STUDIO ── */}
+            {activeTab === "studio" && (
+              <motion.div key="studio" initial={{ opacity: 0, y: 10 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, y: -10 }} className="max-w-6xl mx-auto space-y-8">
+                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+                  <div>
+                    <h2 className="text-3xl font-bold tracking-tight">Pro Studio</h2>
+                    <p className="text-gray-500">Manual timeline control, professional color grading, and overlays.</p>
+                  </div>
+                </div>
+
+                <div className="flex flex-col gap-8">
+                  {/* Top Section: Preview & Upload */}
+                  <div className="space-y-4">
+                    <div className="bg-black aspect-video rounded-3xl overflow-hidden border border-gray-800 relative flex items-center justify-center lg:w-2/3 mx-auto">
+                      {studioOutput ? (
+                        <video src={studioOutput} controls className="w-full h-full object-contain" autoPlay />
+                      ) : studioFileUrl ? (
+                        <video src={studioFileUrl} controls className="w-full h-full object-contain" />
+                      ) : (
+                        <div className="text-center text-gray-500 flex flex-col items-center">
+                          <Video className="w-16 h-16 mb-4 opacity-50" />
+                          <p>No video selected</p>
+                        </div>
+                      )}
+                    </div>
+                    
+                    <div className="flex gap-4 lg:w-2/3 mx-auto">
+                      <label className="flex-1">
+                        <div className={`p-4 rounded-2xl border-2 border-dashed text-center cursor-pointer transition-colors ${studioFile ? 'border-blue-500 bg-blue-500/5' : 'border-gray-300 dark:border-gray-700 hover:border-gray-400'}`}>
+                          <input type="file" accept="video/*" className="hidden" onChange={(e) => {
+                            const file = e.target.files?.[0];
+                            if (file) {
+                              setStudioFile(file);
+                              setStudioFileUrl(URL.createObjectURL(file));
+                              setStudioOutput(null);
+                              analyzeStudioVideo(file);
+                            }
+                          }} />
+                          <span className="font-bold text-sm">{studioFile ? studioFile.name : "Upload Raw Video"}</span>
+                        </div>
+                      </label>
+                      <button onClick={processStudioVideo} disabled={!studioFile || studioProcessing} className="px-8 py-4 bg-blue-600 hover:bg-blue-700 text-white font-bold rounded-2xl disabled:opacity-50 disabled:cursor-not-allowed shadow-lg shadow-blue-500/20 transition-all flex items-center gap-2">
+                        {studioProcessing ? <Loader2 className="w-5 h-5 animate-spin" /> : <Sparkles className="w-5 h-5" />}
+                        {studioProcessing ? "Rendering..." : "Render Edit"}
+                      </button>
+                    </div>
+                    {studioOutput && (
+                      <div className="lg:w-2/3 mx-auto">
+                        <a href={studioOutput} download="studio_render.mp4" className="block text-center w-full py-4 bg-green-500/10 text-green-600 dark:text-green-400 font-bold rounded-2xl hover:bg-green-500/20 transition-colors">
+                          Download Rendered Video
+                        </a>
+                      </div>
+                    )}
+
+                    {/* ── Analyzing Spinner ── */}
+                    {studioAnalyzing && (
+                      <div className="flex items-center gap-3 p-4 bg-blue-500/10 border border-blue-500/20 rounded-2xl lg:w-2/3 mx-auto">
+                        <Loader2 className="w-5 h-5 animate-spin text-blue-500" />
+                        <span className="text-sm font-bold text-blue-500">Analyzing video — splitting tracks...</span>
+                      </div>
+                    )}
+
+                    {/* ── Track Split Panel ── */}
+                    {studioMeta && !studioAnalyzing && (
+                      <div className="space-y-3">
+                        {/* Metadata Bar */}
+                        <div className="flex flex-wrap gap-3">
+                          <span className="px-3 py-1.5 bg-gray-100 dark:bg-zinc-800 rounded-lg text-xs font-bold">{studioMeta.width}×{studioMeta.height}</span>
+                          <span className="px-3 py-1.5 bg-gray-100 dark:bg-zinc-800 rounded-lg text-xs font-bold">{studioMeta.fps} FPS</span>
+                          <span className="px-3 py-1.5 bg-gray-100 dark:bg-zinc-800 rounded-lg text-xs font-bold">{studioMeta.duration}s</span>
+                          <span className="px-3 py-1.5 bg-gray-100 dark:bg-zinc-800 rounded-lg text-xs font-bold">{(studioMeta.fileSize / 1024 / 1024).toFixed(1)} MB</span>
+                          <span className="px-3 py-1.5 bg-purple-500/10 text-purple-500 rounded-lg text-xs font-bold">🎬 {studioMeta.videoCodec.toUpperCase()}</span>
+                          <span className="px-3 py-1.5 bg-blue-500/10 text-blue-500 rounded-lg text-xs font-bold">🔊 {studioMeta.audioCodec.toUpperCase()}{studioMeta.audioChannels > 0 ? ` · ${studioMeta.audioChannels}ch` : ''}</span>
+                        </div>
+
+                        {/* Video Track: Thumbnail Strip */}
+                        <div className="bg-zinc-900 rounded-2xl p-3 border border-gray-800 space-y-2">
+                          <div className="flex items-center gap-2 text-xs font-bold text-purple-400">
+                            <Video className="w-3.5 h-3.5" />
+                            <span>Video Track</span>
+                          </div>
+                          {studioThumbnails.length > 0 ? (
+                            <div className="flex gap-0.5 rounded-lg overflow-hidden">
+                              {studioThumbnails.map((thumb, i) => (
+                                <img key={i} src={thumb} alt={`frame ${i}`} className="h-16 flex-1 object-cover" />
+                              ))}
+                            </div>
+                          ) : (
+                            <div className="h-16 bg-zinc-800 rounded-lg flex items-center justify-center text-xs text-gray-500">No frames extracted</div>
+                          )}
+                        </div>
+
+                        {/* Audio Track: Waveform */}
+                        <div className="bg-zinc-900 rounded-2xl p-3 border border-gray-800 space-y-2">
+                          <div className="flex items-center justify-between">
+                            <div className="flex items-center gap-2 text-xs font-bold text-blue-400">
+                              <span>🔊</span>
+                              <span>Audio Track</span>
+                            </div>
+                            {studioAudioUrl && (
+                              <a href={studioAudioUrl} download="extracted_audio.aac" className="text-[10px] font-bold text-blue-500 hover:underline">Download Audio</a>
+                            )}
+                          </div>
+                          {studioWaveform ? (
+                            <img src={studioWaveform} alt="Audio Waveform" className="w-full h-[60px] rounded-lg object-cover" />
+                          ) : (
+                            <div className="h-[60px] bg-zinc-800 rounded-lg flex items-center justify-center text-xs text-gray-500">{studioAudioUrl ? 'Waveform unavailable' : 'No audio track detected'}</div>
+                          )}
+                        </div>
+                      </div>
+                    )}
+                  </div>
+
+                  {/* Bottom Section: Editor Controls (Placed under track splitting) */}
+                  <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
+                    <div className="bg-white dark:bg-zinc-900 p-6 rounded-3xl border border-gray-200 dark:border-gray-800 shadow-sm space-y-4">
+                      <h3 className="font-bold text-lg border-b border-gray-100 dark:border-gray-800 pb-2">Timeline</h3>
+                      <div className="grid grid-cols-2 gap-4">
+                        <div>
+                          <label className="text-xs font-bold text-gray-500 mb-1 block">Start Time (sec)</label>
+                          <input type="number" value={studioStartTime} onChange={e => setStudioStartTime(e.target.value)} className="w-full bg-gray-50 dark:bg-black border border-gray-200 dark:border-gray-800 rounded-xl p-3 text-sm font-medium" placeholder="0" />
+                        </div>
+                        <div>
+                          <label className="text-xs font-bold text-gray-500 mb-1 block">End Time (sec)</label>
+                          <input type="number" value={studioEndTime} onChange={e => setStudioEndTime(e.target.value)} className="w-full bg-gray-50 dark:bg-black border border-gray-200 dark:border-gray-800 rounded-xl p-3 text-sm font-medium" placeholder="Auto" />
+                        </div>
+                      </div>
+                    </div>
+
+                    <div className="bg-white dark:bg-zinc-900 p-6 rounded-3xl border border-gray-200 dark:border-gray-800 shadow-sm space-y-4">
+                      <h3 className="font-bold text-lg border-b border-gray-100 dark:border-gray-800 pb-2">Framing & Text</h3>
+                      <div>
+                        <label className="text-xs font-bold text-gray-500 mb-1 block">Aspect Ratio Crop</label>
+                        <select value={studioCrop} onChange={e => setStudioCrop(e.target.value)} className="w-full bg-gray-50 dark:bg-black border border-gray-200 dark:border-gray-800 rounded-xl p-3 text-sm font-medium">
+                          <option value="none">Original / None</option>
+                          <option value="9:16">9:16 (TikTok/Reels)</option>
+                          <option value="1:1">1:1 (Instagram Square)</option>
+                          <option value="16:9">16:9 (YouTube)</option>
+                          <option value="4:5">4:5 (Instagram Feed)</option>
+                        </select>
+                      </div>
+                      <div>
+                        <label className="text-xs font-bold text-gray-500 mb-1 block">Overlay Title</label>
+                        <input type="text" value={studioText} onChange={e => setStudioText(e.target.value)} placeholder="Type text to overlay..." className="w-full bg-gray-50 dark:bg-black border border-gray-200 dark:border-gray-800 rounded-xl p-3 text-sm font-medium" />
+                      </div>
+                    </div>
+
+                    <div className="bg-white dark:bg-zinc-900 p-6 rounded-3xl border border-gray-200 dark:border-gray-800 shadow-sm space-y-4">
+                      <h3 className="font-bold text-lg border-b border-gray-100 dark:border-gray-800 pb-2">Color & Enhancement</h3>
+                      <select value={studioFilter} onChange={e => setStudioFilter(e.target.value)} className="w-full bg-gray-50 dark:bg-black border border-gray-200 dark:border-gray-800 rounded-xl p-3 text-sm font-medium">
+                        <option value="none">No Filter</option>
+                        <option value="cinematic">🎬 Cinematic Pro (S-Curve, Teal/Orange)</option>
+                        <option value="vibrant">🌈 Vibrant Pop (High Saturation)</option>
+                        <option value="bw">⬛ Black & White (High Contrast)</option>
+                        <option value="warm">🔥 Warm Glow (Golden Tones)</option>
+                        <option value="cool">❄️ Cool Tone (Blue Shift)</option>
+                        <option value="vintage">📼 Vintage Film (Faded + Grain)</option>
+                        <option value="sharpen">🔍 Ultra Sharpen</option>
+                        <option value="denoise">🧹 Heavy Denoise (Clean Up)</option>
+                      </select>
+
+                      <div className="space-y-3 pt-2">
+                        <div>
+                          <div className="flex justify-between items-center mb-1">
+                            <label className="text-xs font-bold text-gray-500">Brightness</label>
+                            <span className="text-[10px] font-bold bg-gray-100 dark:bg-zinc-800 px-2 py-0.5 rounded">{studioBrightness}</span>
+                          </div>
+                          <input type="range" min="-1.0" max="1.0" step="0.05" value={studioBrightness} onChange={e => setStudioBrightness(e.target.value)} className="w-full accent-blue-500" />
+                        </div>
+                        <div>
+                          <div className="flex justify-between items-center mb-1">
+                            <label className="text-xs font-bold text-gray-500">Contrast</label>
+                            <span className="text-[10px] font-bold bg-gray-100 dark:bg-zinc-800 px-2 py-0.5 rounded">{studioContrast}x</span>
+                          </div>
+                          <input type="range" min="0.0" max="2.0" step="0.05" value={studioContrast} onChange={e => setStudioContrast(e.target.value)} className="w-full accent-blue-500" />
+                        </div>
+                        <div>
+                          <div className="flex justify-between items-center mb-1">
+                            <label className="text-xs font-bold text-gray-500">Saturation</label>
+                            <span className="text-[10px] font-bold bg-gray-100 dark:bg-zinc-800 px-2 py-0.5 rounded">{studioSaturation}x</span>
+                          </div>
+                          <input type="range" min="0.0" max="3.0" step="0.1" value={studioSaturation} onChange={e => setStudioSaturation(e.target.value)} className="w-full accent-blue-500" />
+                        </div>
+                      </div>
+                    </div>
+
+                    <div className="bg-white dark:bg-zinc-900 p-6 rounded-3xl border border-gray-200 dark:border-gray-800 shadow-sm space-y-4">
+                      <h3 className="font-bold text-lg border-b border-gray-100 dark:border-gray-800 pb-2">Speed & Transitions</h3>
+                      <div>
+                        <label className="text-xs font-bold text-gray-500 mb-1 block">Playback Speed: {studioSpeed}x</label>
+                        <input type="range" min="0.25" max="4" step="0.25" value={studioSpeed} onChange={e => setStudioSpeed(e.target.value)} className="w-full accent-blue-500" />
+                        <div className="flex justify-between text-[10px] text-gray-400 mt-1">
+                          <span>0.25x Slow</span>
+                          <span>1x Normal</span>
+                          <span>4x Fast</span>
+                        </div>
+                      </div>
+                      <div className="grid grid-cols-2 gap-3">
+                        <label className={`flex items-center gap-2 p-3 rounded-xl cursor-pointer border transition-colors ${studioFadeIn ? 'border-blue-500 bg-blue-500/10' : 'border-gray-200 dark:border-gray-800 bg-gray-50 dark:bg-black'}`}>
+                          <input type="checkbox" checked={studioFadeIn} onChange={e => setStudioFadeIn(e.target.checked)} className="w-4 h-4 accent-blue-500" />
+                          <span className="text-sm font-bold">Fade In</span>
+                        </label>
+                        <label className={`flex items-center gap-2 p-3 rounded-xl cursor-pointer border transition-colors ${studioFadeOut ? 'border-blue-500 bg-blue-500/10' : 'border-gray-200 dark:border-gray-800 bg-gray-50 dark:bg-black'}`}>
+                          <input type="checkbox" checked={studioFadeOut} onChange={e => setStudioFadeOut(e.target.checked)} className="w-4 h-4 accent-blue-500" />
+                          <span className="text-sm font-bold">Fade Out</span>
+                        </label>
+                      </div>
+                    </div>
+
+                    <div className="bg-white dark:bg-zinc-900 p-6 rounded-3xl border border-gray-200 dark:border-gray-800 shadow-sm space-y-4">
+                      <h3 className="font-bold text-lg border-b border-gray-100 dark:border-gray-800 pb-2">Audio</h3>
+                      <div>
+                        <label className="text-xs font-bold text-gray-500 mb-1 block">Volume: {studioVolume}%</label>
+                        <input type="range" min="0" max="300" step="5" value={studioVolume} onChange={e => setStudioVolume(e.target.value)} className="w-full accent-blue-500" />
+                        <div className="flex justify-between text-[10px] text-gray-400 mt-1">
+                          <span>Mute</span>
+                          <span>100%</span>
+                          <span>300% Boost</span>
+                        </div>
+                      </div>
+                      <label className="flex items-center gap-3 p-3 bg-gray-50 dark:bg-black border border-gray-200 dark:border-gray-800 rounded-xl cursor-pointer">
+                        <input type="checkbox" checked={studioNormalizeAudio} onChange={e => setStudioNormalizeAudio(e.target.checked)} className="w-5 h-5 accent-blue-500" />
+                        <span className="text-sm font-bold">Normalize Audio (Broadcast Standard)</span>
+                      </label>
+                    </div>
+
+                    {/* ── Picture-in-Picture (Split Screen) ── */}
+                    <div className="bg-white dark:bg-zinc-900 p-6 rounded-3xl border border-gray-200 dark:border-gray-800 shadow-sm space-y-4">
+                      <h3 className="font-bold text-lg border-b border-gray-100 dark:border-gray-800 pb-2">🎮 Picture-in-Picture</h3>
+                      <p className="text-xs text-gray-500">Upload a second video (gameplay, reaction cam) to create a viral split-screen layout.</p>
+                      <label className="block">
+                        <div className={`p-3 rounded-xl border-2 border-dashed text-center cursor-pointer transition-colors text-sm font-bold ${studioPipFile ? 'border-green-500 bg-green-500/5 text-green-600' : 'border-gray-300 dark:border-gray-700 hover:border-gray-400 text-gray-500'}`}>
+                          <input type="file" accept="video/*" className="hidden" onChange={(e) => {
+                            const f = e.target.files?.[0];
+                            if (f) { setStudioPipFile(f); setStudioPipFileUrl(URL.createObjectURL(f)); }
+                          }} />
+                          {studioPipFile ? `✅ ${studioPipFile.name}` : "Upload PiP Video"}
+                        </div>
+                      </label>
+                      {studioPipFile && (
+                        <>
+                          <select value={studioPipPosition} onChange={e => setStudioPipPosition(e.target.value as "top" | "bottom")} className="w-full bg-gray-50 dark:bg-black border border-gray-200 dark:border-gray-800 rounded-xl p-3 text-sm font-medium">
+                            <option value="top">Main Video on Top</option>
+                            <option value="bottom">Main Video on Bottom</option>
+                          </select>
+                          <button onClick={() => { setStudioPipFile(null); setStudioPipFileUrl(null); }} className="text-xs font-bold text-red-500 hover:underline">Remove PiP Video</button>
+                        </>
+                      )}
+                    </div>
+
+                    {/* ── Logo / Watermark Upload ── */}
+                    <div className="bg-white dark:bg-zinc-900 p-6 rounded-3xl border border-gray-200 dark:border-gray-800 shadow-sm space-y-4">
+                      <h3 className="font-bold text-lg border-b border-gray-100 dark:border-gray-800 pb-2">🏷️ Logo / Watermark</h3>
+                      <p className="text-xs text-gray-500">Upload a transparent PNG logo to brand your clips.</p>
+                      <label className="block">
+                        <div className={`p-3 rounded-xl border-2 border-dashed text-center cursor-pointer transition-colors text-sm font-bold ${studioLogoFile ? 'border-yellow-500 bg-yellow-500/5 text-yellow-600' : 'border-gray-300 dark:border-gray-700 hover:border-gray-400 text-gray-500'}`}>
+                          <input type="file" accept="image/png,image/webp" className="hidden" onChange={(e) => {
+                            const f = e.target.files?.[0];
+                            if (f) setStudioLogoFile(f);
+                          }} />
+                          {studioLogoFile ? `✅ ${studioLogoFile.name}` : "Upload Logo (PNG)"}
+                        </div>
+                      </label>
+                      {studioLogoFile && (
+                        <>
+                          <select value={studioLogoPosition} onChange={e => setStudioLogoPosition(e.target.value)} className="w-full bg-gray-50 dark:bg-black border border-gray-200 dark:border-gray-800 rounded-xl p-3 text-sm font-medium">
+                            <option value="top-right">Top Right</option>
+                            <option value="top-left">Top Left</option>
+                            <option value="bottom-right">Bottom Right</option>
+                            <option value="bottom-left">Bottom Left</option>
+                            <option value="center">Center</option>
+                          </select>
+                          <button onClick={() => setStudioLogoFile(null)} className="text-xs font-bold text-red-500 hover:underline">Remove Logo</button>
+                        </>
+                      )}
+                    </div>
+
+                    {/* ── Ken Burns Effect (Auto-Zoom) ── */}
+                    <div className="bg-white dark:bg-zinc-900 p-6 rounded-3xl border border-gray-200 dark:border-gray-800 shadow-sm space-y-4">
+                      <h3 className="font-bold text-lg border-b border-gray-100 dark:border-gray-800 pb-2">🔍 Ken Burns Effect</h3>
+                      <p className="text-xs text-gray-500">Adds a slow, cinematic zoom-in throughout the clip to create dynamic movement.</p>
+                      <button onClick={() => setStudioKenBurns(!studioKenBurns)}
+                        className={`w-full p-3 rounded-xl text-sm font-bold transition-all border ${
+                          studioKenBurns ? "border-blue-500/50 bg-blue-500/10 text-blue-600" : "border-gray-200 dark:border-gray-800 bg-gray-50 dark:bg-black text-gray-500"
+                        }`}>
+                        {studioKenBurns ? "Ken Burns Zoom ON 🔍" : "Ken Burns Zoom OFF"}
+                      </button>
+                    </div>
+
+                    {/* ── Multi-Track Audio ── */}
+                    <div className="bg-white dark:bg-zinc-900 p-6 rounded-3xl border border-gray-200 dark:border-gray-800 shadow-sm space-y-4">
+                      <h3 className="font-bold text-lg border-b border-gray-100 dark:border-gray-800 pb-2">🎵 Multi-Track Audio</h3>
+                      <p className="text-xs text-gray-500">Upload a voiceover, sound effect, or background music to merge with your video.</p>
+                      <label className="block">
+                        <div className={`p-3 rounded-xl border-2 border-dashed text-center cursor-pointer transition-colors text-sm font-bold ${studioAudioTrack ? 'border-purple-500 bg-purple-500/5 text-purple-600' : 'border-gray-300 dark:border-gray-700 hover:border-gray-400 text-gray-500'}`}>
+                          <input type="file" accept="audio/*" className="hidden" onChange={(e) => {
+                            const f = e.target.files?.[0];
+                            if (f) setStudioAudioTrack(f);
+                          }} />
+                          {studioAudioTrack ? `✅ ${studioAudioTrack.name}` : "Upload Audio Track (MP3/WAV)"}
+                        </div>
+                      </label>
+                      {studioAudioTrack && (
+                        <>
+                          <div>
+                            <div className="flex justify-between items-center mb-1">
+                              <label className="text-xs font-bold text-gray-500">Track Volume: {studioAudioTrackVol}%</label>
+                            </div>
+                            <input type="range" min="0" max="200" step="5" value={studioAudioTrackVol} onChange={e => setStudioAudioTrackVol(e.target.value)} className="w-full accent-purple-500" />
+                          </div>
+                          <button onClick={() => setStudioAudioTrack(null)} className="text-xs font-bold text-red-500 hover:underline">Remove Audio Track</button>
+                        </>
+                      )}
+                    </div>
+                  </div>
+                </div>
               </motion.div>
             )}
 
@@ -650,6 +1120,10 @@ export default function Home() {
                           <option value="standard">Standard (Fast Processing)</option>
                           <option value="high">High (Maximum Quality)</option>
                         </select>
+                      </div>
+                      <div className="pt-2 border-t border-gray-200 dark:border-gray-800">
+                        <label className="text-xs font-bold text-gray-500 uppercase block mb-1">Deepgram API Key (For AI Subtitles)</label>
+                        <input type="password" value={deepgramApiKey} onChange={(e) => setDeepgramApiKey(e.target.value)} className="w-full bg-gray-50 dark:bg-black border border-gray-200 dark:border-gray-800 rounded-lg p-2.5 text-sm" placeholder="sk_xxxxxxxxxxx" />
                       </div>
                     </div>
                   </div>

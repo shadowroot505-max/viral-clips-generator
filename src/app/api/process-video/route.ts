@@ -93,6 +93,9 @@ export async function POST(req: NextRequest) {
   const quality = formData.get("quality") as string || "standard";
   const watermark = formData.get("watermark") as string || "";
   const autoZoom = formData.get("autoZoom") === "true";
+  const silenceRemoval = formData.get("silenceRemoval") === "true";
+  const faceTracking = formData.get("faceTracking") === "true";
+  const hormoziSubs = formData.get("hormoziSubs") === "true";
   const bgMusicFile = formData.get("bgMusic") as File | null;
 
   if (!file) {
@@ -255,9 +258,9 @@ export async function POST(req: NextRequest) {
           }
           currentV = "framed";
 
-          // Enhancement Filter
+          // Cinematic Enhancement Filter (Denoise, S-Curve, Color Balance, Saturation, Sharpen)
           if (enhance) {
-            filterParts.push(`[${currentV}]eq=brightness=0.04:contrast=1.15:saturation=1.3,unsharp=5:5:0.8:5:5:0.4[enhanced]`);
+            filterParts.push(`[${currentV}]hqdn3d=3:2:4:4,curves=all='0/0 0.2/0.15 0.8/0.85 1/1',colorbalance=rs=0.05:bs=-0.05:rm=0.05:bm=-0.05,eq=saturation=1.35:gamma=1.05:brightness=0.01,unsharp=3:3:1.2:3:3:0.2[enhanced]`);
             currentV = "enhanced";
           }
 
