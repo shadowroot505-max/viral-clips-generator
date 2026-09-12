@@ -18,7 +18,7 @@ export async function POST(req: NextRequest) {
       fs.mkdirSync(RAW_VIDEOS_DIR, { recursive: true });
     }
 
-    const addedItems = [];
+    const addedItems: any[] = [];
 
     for (const file of files) {
       const bytes = await file.arrayBuffer();
@@ -27,7 +27,7 @@ export async function POST(req: NextRequest) {
       const id = Math.random().toString(36).substring(2, 10);
       const ext = path.extname(file.name) || ".mp4";
       const filename = `${id}${ext}`;
-      const filepath = path.join(RAW_VIDEOS_DIR, filename);
+      const filepath = path.join(/*turbopackIgnore: true*/ RAW_VIDEOS_DIR, filename);
       
       await writeFile(filepath, buffer);
       

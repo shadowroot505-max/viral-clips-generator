@@ -4,6 +4,7 @@ import path from 'path';
 
 // Define the shape of our input data
 export interface ClipFeatures {
+  [key: string]: number;
   audioSpikeCount: number;
   motionScore: number;
   faceCount: number;

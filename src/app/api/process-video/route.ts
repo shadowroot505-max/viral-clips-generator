@@ -367,7 +367,7 @@ async function detectHooksAI(
 
     const uploadResponse = await gemini.files.upload({
       file: videoPath,
-      mimeType: mimeType || "video/mp4",
+      config: { mimeType: mimeType || "video/mp4" }
     });
 
     let isReady = false;
@@ -514,7 +514,7 @@ async function transcribeAudio(
 
     const uploadResponse = await gemini.files.upload({
       file: audioPath,
-      mimeType: "audio/wav",
+      config: { mimeType: "audio/wav" }
     });
 
     let isReady = false;
