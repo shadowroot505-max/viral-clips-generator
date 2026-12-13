@@ -84,6 +84,9 @@ export default function Home() {
   const [studioFlipH, setStudioFlipH] = useState(false);
   const [studioRotate, setStudioRotate] = useState("0");
   const [studioTextPos, setStudioTextPos] = useState<"top" | "center" | "bottom">("bottom");
+  const [studioBlurBg, setStudioBlurBg] = useState(false);
+  const [studioMuteAudio, setStudioMuteAudio] = useState(false);
+  const [studioFilmGrain, setStudioFilmGrain] = useState(false);
   const studioVideoRef = useRef<HTMLVideoElement | null>(null);
   // ── Automation Queue State ──
   const [queue, setQueue] = useState<QueueItem[]>([]);
@@ -259,6 +262,9 @@ export default function Home() {
     formData.append("flipH", studioFlipH.toString());
     formData.append("rotate", studioRotate);
     formData.append("textPosition", studioTextPos);
+    formData.append("blurBg", studioBlurBg.toString());
+    formData.append("muteAudio", studioMuteAudio.toString());
+    formData.append("filmGrain", studioFilmGrain.toString());
     if (studioPipFile) formData.append("pipVideo", studioPipFile);
     if (studioLogoFile) formData.append("logo", studioLogoFile);
     if (studioAudioTrack) formData.append("audioTrack", studioAudioTrack);
@@ -729,6 +735,33 @@ export default function Home() {
                         {studioProcessing ? <Loader2 className="w-5 h-5 animate-spin" /> : <Sparkles className="w-5 h-5" />}
                         {studioProcessing ? "Rendering..." : "Render Edit"}
                       </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setStudioStartTime("0");
+                          setStudioEndTime(studioMeta?.duration ? String(studioMeta.duration) : "");
+                          setStudioCrop("none");
+                          setStudioText("");
+                          setStudioFilter("none");
+                          setStudioSpeed("1.0");
+                          setStudioFadeIn(false);
+                          setStudioFadeOut(false);
+                          setStudioVignette(false);
+                          setStudioFlipH(false);
+                          setStudioRotate("0");
+                          setStudioBlurBg(false);
+                          setStudioMuteAudio(false);
+                          setStudioFilmGrain(false);
+                          setStudioVolume("100");
+                          setStudioBrightness("0");
+                          setStudioContrast("1.0");
+                          setStudioSaturation("1.0");
+                          setStudioKenBurns(false);
+                        }}
+                        className="px-4 py-4 bg-gray-200 dark:bg-zinc-800 hover:bg-gray-300 dark:hover:bg-zinc-700 text-sm font-bold rounded-2xl transition-all"
+                      >
+                        Reset
+                      </button>
                     </div>
                     {studioOutput && (
                       <div className="lg:w-2/3 mx-auto">
@@ -845,6 +878,12 @@ export default function Home() {
                           <option value="4:5">4:5 (Instagram Feed)</option>
                         </select>
                       </div>
+                      {studioCrop !== "none" && (
+                        <label className={`flex items-center gap-2 p-3 rounded-xl cursor-pointer border transition-colors ${studioBlurBg ? 'border-blue-500 bg-blue-500/10' : 'border-gray-200 dark:border-gray-800 bg-gray-50 dark:bg-black'}`}>
+                          <input type="checkbox" checked={studioBlurBg} onChange={e => setStudioBlurBg(e.target.checked)} className="w-4 h-4 accent-blue-500" />
+                          <span className="text-sm font-bold">Blur Background (Fit Full Video)</span>
+                        </label>
+                      )}
                       <div>
                         <label className="text-xs font-bold text-gray-500 mb-1 block">Overlay Title</label>
                         <input type="text" value={studioText} onChange={e => setStudioText(e.target.value)} placeholder="Type text to overlay..." className="w-full bg-gray-50 dark:bg-black border border-gray-200 dark:border-gray-800 rounded-xl p-3 text-sm font-medium" />
@@ -928,6 +967,10 @@ export default function Home() {
                           <input type="checkbox" checked={studioFlipH} onChange={e => setStudioFlipH(e.target.checked)} className="w-4 h-4 accent-blue-500" />
                           <span className="text-sm font-bold">Flip Horizontal</span>
                         </label>
+                        <label className={`flex items-center gap-2 p-3 rounded-xl cursor-pointer border transition-colors ${studioFilmGrain ? 'border-blue-500 bg-blue-500/10' : 'border-gray-200 dark:border-gray-800 bg-gray-50 dark:bg-black'}`}>
+                          <input type="checkbox" checked={studioFilmGrain} onChange={e => setStudioFilmGrain(e.target.checked)} className="w-4 h-4 accent-blue-500" />
+                          <span className="text-sm font-bold">Film Grain</span>
+                        </label>
                       </div>
                       <div>
                         <label className="text-xs font-bold text-gray-500 mb-1 block">Rotation</label>
@@ -954,6 +997,10 @@ export default function Home() {
                       <label className="flex items-center gap-3 p-3 bg-gray-50 dark:bg-black border border-gray-200 dark:border-gray-800 rounded-xl cursor-pointer">
                         <input type="checkbox" checked={studioNormalizeAudio} onChange={e => setStudioNormalizeAudio(e.target.checked)} className="w-5 h-5 accent-blue-500" />
                         <span className="text-sm font-bold">Normalize Audio (Broadcast Standard)</span>
+                      </label>
+                      <label className="flex items-center gap-3 p-3 bg-gray-50 dark:bg-black border border-gray-200 dark:border-gray-800 rounded-xl cursor-pointer">
+                        <input type="checkbox" checked={studioMuteAudio} onChange={e => setStudioMuteAudio(e.target.checked)} className="w-5 h-5 accent-red-500" />
+                        <span className="text-sm font-bold">Mute Original Audio</span>
                       </label>
                     </div>
 

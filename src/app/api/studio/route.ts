@@ -36,6 +36,9 @@ export async function POST(req: NextRequest) {
     const flipH = formData.get("flipH") === "true";
     const rotate = (formData.get("rotate") as string) || "0";
     const textPosition = (formData.get("textPosition") as string) || "bottom";
+    const blurBg = formData.get("blurBg") === "true";
+    const muteAudio = formData.get("muteAudio") === "true";
+    const filmGrain = formData.get("filmGrain") === "true";
     const pipVideoFile = formData.get("pipVideo") as File | null;
     const logoFile = formData.get("logo") as File | null;
     const audioTrackFile = formData.get("audioTrack") as File | null;
@@ -178,14 +181,21 @@ export async function POST(req: NextRequest) {
     }
 
     // Crop (ensure dimensions are guaranteed even for H.264)
-    if (crop === "9:16") {
-      vfFilters.push("scale=1080:1920:force_original_aspect_ratio=increase,crop=1080:1920");
-    } else if (crop === "1:1") {
-      vfFilters.push("scale=1080:1080:force_original_aspect_ratio=increase,crop=1080:1080");
-    } else if (crop === "16:9") {
-      vfFilters.push("scale=1920:1080:force_original_aspect_ratio=increase,crop=1920:1080");
-    } else if (crop === "4:5") {
-      vfFilters.push("scale=1080:1350:force_original_aspect_ratio=increase,crop=1080:1350");
+    const cropDims: Record<string, [number, number]> = {
+      "9:16": [1080, 1920],
+      "1:1": [1080, 1080],
+      "16:9": [1920, 1080],
+      "4:5": [1080, 1350],
+    };
+    if (cropDims[crop]) {
+      const [cw, ch] = cropDims[crop];
+      if (blurBg) {
+        vfFilters.push(
+          `split[bg][fg];[bg]scale=${cw}:${ch}:force_original_aspect_ratio=increase,crop=${cw}:${ch},boxblur=20:5[bg_b];[fg]scale=${cw}:${ch}:force_original_aspect_ratio=decrease[fg_s];[bg_b][fg_s]overlay=(W-w)/2:(H-h)/2`
+        );
+      } else {
+        vfFilters.push(`scale=${cw}:${ch}:force_original_aspect_ratio=increase,crop=${cw}:${ch}`);
+      }
     }
 
     // PiP layout
@@ -251,6 +261,9 @@ export async function POST(req: NextRequest) {
     } else if (rotate === "270") {
       vfFilters.push("transpose=2");
     }
+    if (filmGrain) {
+      vfFilters.push("noise=alls=15:allf=t+u");
+    }
 
     // Speed Change
     if (speed !== 1.0 && speed > 0) {
@@ -280,7 +293,9 @@ export async function POST(req: NextRequest) {
     }
 
     // Volume Control
-    if (volume !== 100) {
+    if (muteAudio) {
+      afFilters.push("volume=0");
+    } else if (volume !== 100) {
       const vol = (volume / 100).toFixed(2);
       afFilters.push(`volume=${vol}`);
     }
