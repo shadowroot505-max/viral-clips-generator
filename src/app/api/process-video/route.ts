@@ -10,6 +10,7 @@ import { exec } from "child_process";
 import { detectHooksHeuristically } from "@/lib/heuristicEngine";
 import { CAPTION_STYLES, generateSRT, CaptionStyleName } from "@/lib/captionStyles";
 import { getFfmpegPath, getFfprobePath } from "@/lib/ffmpeg";
+import { saveUploadedFile } from "@/lib/saveUpload";
 
 const FFMPEG_PATH = getFfmpegPath();
 const FFPROBE_PATH = getFfprobePath();
@@ -117,25 +118,24 @@ export async function POST(req: NextRequest) {
         await mkdir(outputsDir, { recursive: true });
 
         // Clean up stale files older than 1 hour to prevent disk space exhaustion
-        try {
-          const files = await readdir(uploadsDir);
-          const now = Date.now();
-          for (const f of files) {
-            const p = join(uploadsDir, f);
-            const st = fs.statSync(p);
-            if (now - st.mtimeMs > 3600000) {
-              await unlink(p).catch(() => {});
+        const now = Date.now();
+        for (const dir of [uploadsDir, outputsDir]) {
+          try {
+            const files = await readdir(dir);
+            for (const f of files) {
+              const p = join(dir, f);
+              const st = fs.statSync(p);
+              if (now - st.mtimeMs > 3600000) {
+                await unlink(p).catch(() => {});
+              }
             }
-          }
-        } catch {}
-
-        const bytes = await file.arrayBuffer();
-        const buffer = Buffer.from(bytes);
+          } catch {}
+        }
 
         const fileId = crypto.randomBytes(8).toString("hex");
         const originalFilename = file.name.replace(/[^a-zA-Z0-9.]/g, "");
         videoPath = join(uploadsDir, `${fileId}_${originalFilename}`);
-        await writeFile(videoPath, buffer);
+        await saveUploadedFile(file, videoPath);
         tempFiles.push(videoPath);
 
         let bgMusicPath = "";

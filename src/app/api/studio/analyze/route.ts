@@ -5,6 +5,7 @@ import fs from "fs";
 import path from "path";
 import crypto from "crypto";
 import { RAW_VIDEOS_DIR, OUTPUT_VIDEOS_DIR } from "@/lib/storage";
+import { saveUploadedFile } from "@/lib/saveUpload";
 
 const execAsync = util.promisify(exec);
 
@@ -37,12 +38,11 @@ export async function POST(req: NextRequest) {
       } catch {}
     }
 
-    // Save uploaded file
-    const buffer = Buffer.from(await file.arrayBuffer());
+    // Save uploaded file by streaming to disk (avoids OOM on large videos)
     const fileId = crypto.randomBytes(8).toString("hex");
     const inputExt = path.extname(file.name) || ".mp4";
     const inputPath = path.join(RAW_VIDEOS_DIR, `studio_${fileId}${inputExt}`);
-    fs.writeFileSync(inputPath, buffer);
+    await saveUploadedFile(file, inputPath);
 
     // 1. Probe video metadata (duration, resolution, codecs)
     const probeCmd = `ffprobe -v error -show_entries format=duration,size,bit_rate:stream=codec_type,codec_name,width,height,r_frame_rate,sample_rate,channels -of json "${inputPath}"`;

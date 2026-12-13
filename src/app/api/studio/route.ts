@@ -5,6 +5,7 @@ import fs from "fs";
 import path from "path";
 import crypto from "crypto";
 import { RAW_VIDEOS_DIR, OUTPUT_VIDEOS_DIR } from "@/lib/storage";
+import { saveUploadedFile } from "@/lib/saveUpload";
 
 const execAsync = util.promisify(exec);
 
@@ -56,10 +57,9 @@ export async function POST(req: NextRequest) {
         return NextResponse.json({ error: "No video file provided" }, { status: 400 });
       }
       fileId = crypto.randomBytes(8).toString("hex");
-      const buffer = Buffer.from(await file.arrayBuffer());
       const inputExt = path.extname(file.name) || ".mp4";
       inputPath = path.join(RAW_VIDEOS_DIR, `studio_${fileId}${inputExt}`);
-      fs.writeFileSync(inputPath, buffer);
+      await saveUploadedFile(file, inputPath);
     }
 
     // Save PiP video if provided
