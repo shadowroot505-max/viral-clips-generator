@@ -197,148 +197,165 @@ export async function POST(req: NextRequest) {
         console.log("Validated timestamps:", timestamps);
         send({ progress: 40, step: "hooks_found", message: `Found ${timestamps.length} viral moments! Cutting clips...` });
 
-        // ============== STEP 2: CUT RAW CLIPS ==============
-        const rawClipPaths: string[] = [];
-        for (let i = 0; i < timestamps.length; i++) {
-          const hook = timestamps[i];
-          const clipDuration = (hook.end_time - hook.start_time) || 15;
-          const rawClipPath = join(uploadsDir, `raw_${fileId}_${i}.mp4`);
-          rawClipPaths.push(rawClipPath);
-          tempFiles.push(rawClipPath);
+        // ============== STEP 2: CUT RAW CLIPS (Parallel, max 3) ==============
+        const rawClipPaths: string[] = new Array(timestamps.length);
+        const isMp4Compatible = /\.(mp4|mov|m4v)$/i.test(originalFilename);
+        for (let start = 0; start < timestamps.length; start += 3) {
+          const batch = timestamps.slice(start, start + 3);
+          await Promise.all(
+            batch.map(async (hook, offset) => {
+              const i = start + offset;
+              const clipDuration = (hook.end_time - hook.start_time) || 15;
+              const rawClipPath = join(uploadsDir, `raw_${fileId}_${i}.mp4`);
+              rawClipPaths[i] = rawClipPath;
+              tempFiles.push(rawClipPath);
 
-          const isMp4Compatible = /\.(mp4|mov|m4v)$/i.test(originalFilename);
-          await runFFmpegCommand([
-            "-ss", hook.start_time.toString(),
-            "-i", videoPath,
-            "-t", clipDuration.toString(),
-            ...(isMp4Compatible ? ["-c", "copy"] : ["-c:v", "libx264", "-preset", "ultrafast", "-c:a", "aac"]),
-            "-y", rawClipPath,
-          ]);
-          console.log(`  Raw clip ${i + 1} cut ✓`);
+              await runFFmpegCommand([
+                "-ss", hook.start_time.toString(),
+                "-i", videoPath,
+                "-t", clipDuration.toString(),
+                ...(isMp4Compatible ? ["-c", "copy"] : ["-c:v", "libx264", "-preset", "ultrafast", "-c:a", "aac"]),
+                "-y", rawClipPath,
+              ]);
+              console.log(`  Raw clip ${i + 1} cut ✓`);
+            })
+          );
         }
 
         send({ progress: 55, step: "clips_cut", message: "Raw clips extracted! Generating captions..." });
 
-        // ============== STEP 3: GENERATE CAPTIONS ==============
+        // ============== STEP 3: GENERATE CAPTIONS (Parallel, max 3) ==============
         const srtPaths: (string | null)[] = new Array(timestamps.length).fill(null);
 
         if (captionStyle !== "none") {
-          for (let i = 0; i < timestamps.length; i++) {
-            const hook = timestamps[i];
-            const clipDuration = (hook.end_time - hook.start_time) || 15;
-            const srtPath = join(uploadsDir, `subs_${fileId}_${i}.srt`);
-            tempFiles.push(srtPath);
+          for (let start = 0; start < timestamps.length; start += 3) {
+            const batch = timestamps.slice(start, start + 3);
+            await Promise.all(
+              batch.map(async (hook, offset) => {
+                const i = start + offset;
+                const clipDuration = (hook.end_time - hook.start_time) || 15;
+                const srtPath = join(uploadsDir, `subs_${fileId}_${i}.srt`);
+                tempFiles.push(srtPath);
 
-            try {
-              const segments = await transcribeAudio(rawClipPaths[i], clipDuration, fileId, i);
-              if (segments.length > 0) {
-                const srtContent = generateSRT(segments);
-                await writeFile(srtPath, srtContent, "utf-8");
-                console.log(`  Captions for clip ${i + 1} generated (${segments.length} segments) ✓`);
-                srtPaths[i] = srtPath;
-              } else {
-                console.log(`  No speech detected in clip ${i + 1}, skipping captions.`);
-              }
-            } catch (captionErr: any) {
-              console.error(`  Caption generation for clip ${i + 1} failed:`, captionErr.message);
-            }
+                try {
+                  const segments = await transcribeAudio(rawClipPaths[i], clipDuration, fileId, i);
+                  if (segments.length > 0) {
+                    const srtContent = generateSRT(segments);
+                    await writeFile(srtPath, srtContent, "utf-8");
+                    console.log(`  Captions for clip ${i + 1} generated (${segments.length} segments) ✓`);
+                    srtPaths[i] = srtPath;
+                  } else {
+                    console.log(`  No speech detected in clip ${i + 1}, skipping captions.`);
+                  }
+                } catch (captionErr: any) {
+                  console.error(`  Caption generation for clip ${i + 1} failed:`, captionErr.message);
+                }
+              })
+            );
           }
         }
 
-        send({ progress: 70, step: "rendering", message: "Rendering final clips with effects..." });
+        send({ progress: 70, step: "rendering", message: "Rendering final clips in parallel..." });
 
-        // ============== STEP 4: RENDER FINAL CLIPS (Sequential for stability) ==============
-        const results: { url: string; reason: string }[] = [];
+        // ============== STEP 4: RENDER FINAL CLIPS (Parallel, max 2) ==============
+        const results: { url: string; reason: string }[] = new Array(timestamps.length);
+        let completedCount = 0;
 
-        for (let i = 0; i < timestamps.length; i++) {
-          const hook = timestamps[i];
-          const outputFilename = `clip_${fileId}_${i}.mp4`;
-          const outputPath = join(outputsDir, outputFilename);
+        for (let start = 0; start < timestamps.length; start += 2) {
+          const batch = timestamps.slice(start, start + 2);
+          await Promise.all(
+            batch.map(async (hook, offset) => {
+              const i = start + offset;
+              const outputFilename = `clip_${fileId}_${i}.mp4`;
+              const outputPath = join(outputsDir, outputFilename);
 
-          const filterParts: string[] = [];
-          let currentV = "0:v";
+              const filterParts: string[] = [];
+              let currentV = "0:v";
 
-          // Auto-Zoom Filter
-          if (autoZoom) {
-            filterParts.push(`[${currentV}]zoompan=z='min(zoom+0.0005,1.5)':d=1:x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)'[zoomed]`);
-            currentV = "zoomed";
-          }
+              // Auto-Zoom Filter
+              if (autoZoom) {
+                filterParts.push(`[${currentV}]zoompan=z='min(zoom+0.0005,1.5)':d=1:x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)'[zoomed]`);
+                currentV = "zoomed";
+              }
 
-          // Framing Filter - Safe scaling that avoids odd dimensions or crop errors
-          if (platform === "vertical") {
-            filterParts.push(`[${currentV}]scale=1080:1920:force_original_aspect_ratio=increase,crop=1080:1920[framed]`);
-          } else if (platform === "square") {
-            filterParts.push(`[${currentV}]scale=1080:1080:force_original_aspect_ratio=increase,crop=1080:1080[framed]`);
-          } else {
-            filterParts.push(`[${currentV}]scale=1920:1080:force_original_aspect_ratio=decrease,pad=1920:1080:(ow-iw)/2:(oh-ih)/2[framed]`);
-          }
-          currentV = "framed";
+              // Framing Filter - Safe scaling that avoids odd dimensions or crop errors
+              if (platform === "vertical") {
+                filterParts.push(`[${currentV}]scale=1080:1920:force_original_aspect_ratio=increase,crop=1080:1920[framed]`);
+              } else if (platform === "square") {
+                filterParts.push(`[${currentV}]scale=1080:1080:force_original_aspect_ratio=increase,crop=1080:1080[framed]`);
+              } else {
+                filterParts.push(`[${currentV}]scale=1920:1080:force_original_aspect_ratio=decrease,pad=1920:1080:(ow-iw)/2:(oh-ih)/2[framed]`);
+              }
+              currentV = "framed";
 
-          // Cinematic Enhancement Filter
-          if (enhance) {
-            filterParts.push(`[${currentV}]hqdn3d=3:2:4:4,curves=all='0/0 0.2/0.15 0.8/0.85 1/1',colorbalance=rs=0.05:bs=-0.05:rm=0.05:bm=-0.05,eq=saturation=1.35:gamma=1.05:brightness=0.01,unsharp=3:3:1.2:3:3:0.2[enhanced]`);
-            currentV = "enhanced";
-          }
+              // Cinematic Enhancement Filter
+              if (enhance) {
+                filterParts.push(`[${currentV}]hqdn3d=3:2:4:4,curves=all='0/0 0.2/0.15 0.8/0.85 1/1',colorbalance=rs=0.05:bs=-0.05:rm=0.05:bm=-0.05,eq=saturation=1.35:gamma=1.05:brightness=0.01,unsharp=3:3:1.2:3:3:0.2[enhanced]`);
+                currentV = "enhanced";
+              }
 
-          // Subtitles Filter
-          const srtPath = srtPaths[i];
-          if (srtPath && fs.existsSync(srtPath)) {
-            const style = CAPTION_STYLES[captionStyle];
-            const escapedSrtPath = srtPath.replace(/\\/g, "/").replace(/:/g, "\\:");
-            filterParts.push(`[${currentV}]subtitles='${escapedSrtPath}':force_style='${style.forceStyle}'[captioned]`);
-            currentV = "captioned";
-          }
+              // Subtitles Filter
+              const srtPath = srtPaths[i];
+              if (srtPath && fs.existsSync(srtPath)) {
+                const style = CAPTION_STYLES[captionStyle];
+                const escapedSrtPath = srtPath.replace(/\\/g, "/").replace(/:/g, "\\:");
+                filterParts.push(`[${currentV}]subtitles='${escapedSrtPath}':force_style='${style.forceStyle}'[captioned]`);
+                currentV = "captioned";
+              }
 
-          // Watermark Filter (Windows fontfile compatibility)
-          if (watermark) {
-            const escapedWm = watermark.replace(/'/g, "").replace(/:/g, "");
-            const fontOpt = (process.platform === "win32" && fs.existsSync("C:\\Windows\\Fonts\\arial.ttf"))
-              ? ":fontfile='C\\:/Windows/Fonts/arial.ttf'"
-              : "";
-            filterParts.push(`[${currentV}]drawtext=text='${escapedWm}'${fontOpt}:fontcolor=white@0.5:fontsize=48:x=w-tw-20:y=h-th-20[watermarked]`);
-            currentV = "watermarked";
-          }
+              // Watermark Filter (Windows fontfile compatibility)
+              if (watermark) {
+                const escapedWm = watermark.replace(/'/g, "").replace(/:/g, "");
+                const fontOpt = (process.platform === "win32" && fs.existsSync("C:\\Windows\\Fonts\\arial.ttf"))
+                  ? ":fontfile='C\\:/Windows/Fonts/arial.ttf'"
+                  : "";
+                filterParts.push(`[${currentV}]drawtext=text='${escapedWm}'${fontOpt}:fontcolor=white@0.5:fontsize=48:x=w-tw-20:y=h-th-20[watermarked]`);
+                currentV = "watermarked";
+              }
 
-          filterParts.push(`[${currentV}]null[final_v]`);
+              filterParts.push(`[${currentV}]null[final_v]`);
 
-          // Background Music Mixing
-          let ffmpegArgs = ["-i", rawClipPaths[i]];
-          if (bgMusicPath) {
-            ffmpegArgs.push("-i", bgMusicPath);
-            filterParts.push(`[1:a]volume=0.1[bgm];[0:a][bgm]amix=inputs=2:duration=first:dropout_transition=2[final_a]`);
-          }
+              // Background Music Mixing
+              let ffmpegArgs = ["-i", rawClipPaths[i]];
+              if (bgMusicPath) {
+                ffmpegArgs.push("-i", bgMusicPath);
+                filterParts.push(`[1:a]volume=0.1[bgm];[0:a][bgm]amix=inputs=2:duration=first:dropout_transition=2[final_a]`);
+              }
 
-          const filterGraph = filterParts.join(";");
-          ffmpegArgs.push("-filter_complex", filterGraph);
-          ffmpegArgs.push("-map", "[final_v]");
-          ffmpegArgs.push("-map", bgMusicPath ? "[final_a]" : "0:a?");
+              const filterGraph = filterParts.join(";");
+              ffmpegArgs.push("-filter_complex", filterGraph);
+              ffmpegArgs.push("-map", "[final_v]");
+              ffmpegArgs.push("-map", bgMusicPath ? "[final_a]" : "0:a?");
 
-          const crf = quality === "high" ? "18" : "23";
-          ffmpegArgs.push(
-            "-c:v", "libx264",
-            "-preset", "veryfast",
-            "-pix_fmt", "yuv420p",
-            "-crf", crf,
-            "-c:a", "aac",
-            "-b:a", "128k",
-            "-r", "30",
-            "-y", outputPath
+              const crf = quality === "high" ? "18" : "23";
+              ffmpegArgs.push(
+                "-c:v", "libx264",
+                "-preset", "veryfast",
+                "-pix_fmt", "yuv420p",
+                "-crf", crf,
+                "-c:a", "aac",
+                "-b:a", "128k",
+                "-r", "30",
+                "-y", outputPath
+              );
+
+              await runFFmpegCommand(ffmpegArgs);
+              console.log(`  Final render clip ${i + 1} complete ✓`);
+
+              completedCount++;
+              const clipProgress = 70 + Math.round((completedCount / timestamps.length) * 28);
+              send({
+                progress: clipProgress,
+                step: "rendering",
+                message: `Rendered ${completedCount} of ${timestamps.length} clips...`,
+              });
+
+              results[i] = {
+                url: `/outputs/${outputFilename}`,
+                reason: hook.reason || "High engagement potential detected.",
+              };
+            })
           );
-
-          await runFFmpegCommand(ffmpegArgs);
-          console.log(`  Final render clip ${i + 1} complete ✓`);
-
-          const clipProgress = 70 + Math.round(((i + 1) / timestamps.length) * 28);
-          send({
-            progress: clipProgress,
-            step: "rendering",
-            message: `Rendered clip ${i + 1} of ${timestamps.length}...`,
-          });
-
-          results.push({
-            url: `/outputs/${outputFilename}`,
-            reason: hook.reason || "High engagement potential detected.",
-          });
         }
 
         console.log(`\n=== Done! Generated ${results.length} clips ===\n`);
