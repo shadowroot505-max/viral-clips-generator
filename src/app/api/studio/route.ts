@@ -202,7 +202,7 @@ export async function POST(req: NextRequest) {
     let useFilterComplex = false;
     let complexParts: string[] = [];
     let currentVideoLabel = "[0:v]";
-    let currentAudioLabel = "[0:a?]";
+    let currentAudioLabel = "[0:a]";
 
     if (pipPath && pipInputIdx >= 0) {
       useFilterComplex = true;
@@ -340,9 +340,12 @@ export async function POST(req: NextRequest) {
       }
 
       ffmpegCmd += ` -filter_complex "${fcParts.join(';')}"`;
-      ffmpegCmd += ` -map "${currentVideoLabel}" -map "${currentAudioLabel}"`;
-      ffmpegCmd += ` -c:v libx264 -preset veryfast -pix_fmt yuv420p -c:a aac -movflags +faststart -shortest "${outputPath}"`;
+      const audioMap = (afFilters.length > 0 || (audioTrackPath && audioTrackInputIdx >= 0)) ? `"${currentAudioLabel}"` : `"0:a?"`;
+      ffmpegCmd += ` -map "${currentVideoLabel}" -map ${audioMap}`;
+      ffmpegCmd += ` -c:v libx264 -preset ultrafast -threads 0 -pix_fmt yuv420p -c:a aac -movflags +faststart -shortest "${outputPath}"`;
 
+    } else if (vfFilters.length === 0 && afFilters.length === 0) {
+      ffmpegCmd += ` -c copy -movflags +faststart "${outputPath}"`;
     } else {
       if (vfFilters.length > 0) {
         ffmpegCmd += ` -vf "${vfFilters.join(',')}"`;
@@ -350,7 +353,7 @@ export async function POST(req: NextRequest) {
       if (afFilters.length > 0) {
         ffmpegCmd += ` -af "${afFilters.join(',')}"`;
       }
-      ffmpegCmd += ` -c:v libx264 -preset veryfast -pix_fmt yuv420p -c:a aac -movflags +faststart "${outputPath}"`;
+      ffmpegCmd += ` -c:v libx264 -preset ultrafast -threads 0 -pix_fmt yuv420p -c:a aac -movflags +faststart "${outputPath}"`;
     }
 
     console.log("[Studio] Executing:", ffmpegCmd);

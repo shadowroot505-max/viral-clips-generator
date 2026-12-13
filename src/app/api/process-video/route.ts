@@ -330,7 +330,8 @@ export async function POST(req: NextRequest) {
               const crf = quality === "high" ? "18" : "23";
               ffmpegArgs.push(
                 "-c:v", "libx264",
-                "-preset", "veryfast",
+                "-preset", "ultrafast",
+                "-threads", "0",
                 "-pix_fmt", "yuv420p",
                 "-crf", crf,
                 "-c:a", "aac",
