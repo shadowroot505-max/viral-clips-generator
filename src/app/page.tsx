@@ -79,6 +79,12 @@ export default function Home() {
   const [studioWaveform, setStudioWaveform] = useState<string | null>(null);
   const [studioAudioUrl, setStudioAudioUrl] = useState<string | null>(null);
   const [studioThumbnails, setStudioThumbnails] = useState<string[]>([]);
+  const [studioDragOver, setStudioDragOver] = useState(false);
+  const [studioVignette, setStudioVignette] = useState(false);
+  const [studioFlipH, setStudioFlipH] = useState(false);
+  const [studioRotate, setStudioRotate] = useState("0");
+  const [studioTextPos, setStudioTextPos] = useState<"top" | "center" | "bottom">("bottom");
+  const studioVideoRef = useRef<HTMLVideoElement | null>(null);
   // ── Automation Queue State ──
   const [queue, setQueue] = useState<QueueItem[]>([]);
   
@@ -249,6 +255,10 @@ export default function Home() {
     formData.append("pipPosition", studioPipPosition);
     formData.append("logoPosition", studioLogoPosition);
     formData.append("audioTrackVol", studioAudioTrackVol);
+    formData.append("vignette", studioVignette.toString());
+    formData.append("flipH", studioFlipH.toString());
+    formData.append("rotate", studioRotate);
+    formData.append("textPosition", studioTextPos);
     if (studioPipFile) formData.append("pipVideo", studioPipFile);
     if (studioLogoFile) formData.append("logo", studioLogoFile);
     if (studioAudioTrack) formData.append("audioTrack", studioAudioTrack);
@@ -672,9 +682,9 @@ export default function Home() {
                   <div className="space-y-4">
                     <div className="bg-black aspect-video rounded-3xl overflow-hidden border border-gray-800 relative flex items-center justify-center lg:w-2/3 mx-auto">
                       {studioOutput ? (
-                        <video src={studioOutput} controls className="w-full h-full object-contain" autoPlay />
+                        <video ref={studioVideoRef} src={studioOutput} controls className="w-full h-full object-contain" autoPlay />
                       ) : studioFileUrl ? (
-                        <video src={studioFileUrl} controls className="w-full h-full object-contain" />
+                        <video ref={studioVideoRef} src={studioFileUrl} controls className="w-full h-full object-contain" />
                       ) : (
                         <div className="text-center text-gray-500 flex flex-col items-center">
                           <Video className="w-16 h-16 mb-4 opacity-50" />
@@ -684,8 +694,24 @@ export default function Home() {
                     </div>
                     
                     <div className="flex gap-4 lg:w-2/3 mx-auto">
-                      <label className="flex-1">
-                        <div className={`p-4 rounded-2xl border-2 border-dashed text-center cursor-pointer transition-colors ${studioFile ? 'border-blue-500 bg-blue-500/5' : 'border-gray-300 dark:border-gray-700 hover:border-gray-400'}`}>
+                      <label
+                        className="flex-1"
+                        onDragOver={(e) => { e.preventDefault(); setStudioDragOver(true); }}
+                        onDragLeave={() => setStudioDragOver(false)}
+                        onDrop={(e) => {
+                          e.preventDefault();
+                          setStudioDragOver(false);
+                          const file = e.dataTransfer.files?.[0];
+                          if (file && file.type.startsWith("video/")) {
+                            setStudioFile(file);
+                            setStudioFileId(null);
+                            setStudioFileUrl(URL.createObjectURL(file));
+                            setStudioOutput(null);
+                            analyzeStudioVideo(file);
+                          }
+                        }}
+                      >
+                        <div className={`p-4 rounded-2xl border-2 border-dashed text-center cursor-pointer transition-colors ${studioDragOver ? 'border-yellow-500 bg-yellow-500/10' : studioFile ? 'border-blue-500 bg-blue-500/5' : 'border-gray-300 dark:border-gray-700 hover:border-gray-400'}`}>
                           <input type="file" accept="video/*" className="hidden" onChange={(e) => {
                             const file = e.target.files?.[0];
                             if (file) {
@@ -696,7 +722,7 @@ export default function Home() {
                               analyzeStudioVideo(file);
                             }
                           }} />
-                          <span className="font-bold text-sm">{studioFile ? studioFile.name : "Upload Raw Video"}</span>
+                          <span className="font-bold text-sm">{studioFile ? studioFile.name : "Drag & Drop or Click to Upload Video"}</span>
                         </div>
                       </label>
                       <button onClick={processStudioVideo} disabled={!studioFile || studioProcessing} className="px-8 py-4 bg-blue-600 hover:bg-blue-700 text-white font-bold rounded-2xl disabled:opacity-50 disabled:cursor-not-allowed shadow-lg shadow-blue-500/20 transition-all flex items-center gap-2">
@@ -733,11 +759,21 @@ export default function Home() {
                           <span className="px-3 py-1.5 bg-blue-500/10 text-blue-500 rounded-lg text-xs font-bold">🔊 {studioMeta.audioCodec.toUpperCase()}{studioMeta.audioChannels > 0 ? ` · ${studioMeta.audioChannels}ch` : ''}</span>
                         </div>
 
-                        {/* Video Track: Thumbnail Strip */}
+                        {/* Video Track: Thumbnail Strip + Interactive Scrubber */}
                         <div className="bg-zinc-900 rounded-2xl p-3 border border-gray-800 space-y-2">
-                          <div className="flex items-center gap-2 text-xs font-bold text-purple-400">
-                            <Video className="w-3.5 h-3.5" />
-                            <span>Video Track</span>
+                          <div className="flex items-center justify-between text-xs font-bold text-purple-400">
+                            <div className="flex items-center gap-2">
+                              <Video className="w-3.5 h-3.5" />
+                              <span>Video Track</span>
+                            </div>
+                            <div className="flex items-center gap-2 text-[11px]">
+                              <button type="button" onClick={() => { if (studioVideoRef.current) studioVideoRef.current.currentTime = parseFloat(studioStartTime) || 0; }} className="px-2 py-0.5 rounded bg-purple-500/20 hover:bg-purple-500/30 text-purple-300">
+                                Jump In ({studioStartTime || 0}s)
+                              </button>
+                              <button type="button" onClick={() => { if (studioVideoRef.current) studioVideoRef.current.currentTime = parseFloat(studioEndTime) || studioMeta.duration; }} className="px-2 py-0.5 rounded bg-purple-500/20 hover:bg-purple-500/30 text-purple-300">
+                                Jump Out ({studioEndTime || studioMeta.duration}s)
+                              </button>
+                            </div>
                           </div>
                           {studioThumbnails.length > 0 ? (
                             <div className="flex gap-0.5 rounded-lg overflow-hidden">
@@ -748,6 +784,16 @@ export default function Home() {
                           ) : (
                             <div className="h-16 bg-zinc-800 rounded-lg flex items-center justify-center text-xs text-gray-500">No frames extracted</div>
                           )}
+                          <div className="grid grid-cols-2 gap-3 pt-1">
+                            <div>
+                              <label className="text-[10px] font-bold text-gray-400 block">In Point: {studioStartTime || 0}s</label>
+                              <input type="range" min="0" max={studioMeta.duration} step="0.5" value={studioStartTime || "0"} onChange={e => { setStudioStartTime(e.target.value); if (studioVideoRef.current) studioVideoRef.current.currentTime = parseFloat(e.target.value); }} className="w-full accent-purple-500" />
+                            </div>
+                            <div>
+                              <label className="text-[10px] font-bold text-gray-400 block">Out Point: {studioEndTime || studioMeta.duration}s</label>
+                              <input type="range" min="0" max={studioMeta.duration} step="0.5" value={studioEndTime || String(studioMeta.duration)} onChange={e => { setStudioEndTime(e.target.value); if (studioVideoRef.current) studioVideoRef.current.currentTime = parseFloat(e.target.value); }} className="w-full accent-purple-500" />
+                            </div>
+                          </div>
                         </div>
 
                         {/* Audio Track: Waveform */}
@@ -803,6 +849,16 @@ export default function Home() {
                         <label className="text-xs font-bold text-gray-500 mb-1 block">Overlay Title</label>
                         <input type="text" value={studioText} onChange={e => setStudioText(e.target.value)} placeholder="Type text to overlay..." className="w-full bg-gray-50 dark:bg-black border border-gray-200 dark:border-gray-800 rounded-xl p-3 text-sm font-medium" />
                       </div>
+                      {studioText && (
+                        <div>
+                          <label className="text-xs font-bold text-gray-500 mb-1 block">Text Position</label>
+                          <select value={studioTextPos} onChange={e => setStudioTextPos(e.target.value as "top" | "center" | "bottom")} className="w-full bg-gray-50 dark:bg-black border border-gray-200 dark:border-gray-800 rounded-xl p-3 text-sm font-medium">
+                            <option value="top">Top</option>
+                            <option value="center">Center</option>
+                            <option value="bottom">Bottom</option>
+                          </select>
+                        </div>
+                      )}
                     </div>
 
                     <div className="bg-white dark:bg-zinc-900 p-6 rounded-3xl border border-gray-200 dark:border-gray-800 shadow-sm space-y-4">
@@ -864,6 +920,23 @@ export default function Home() {
                           <input type="checkbox" checked={studioFadeOut} onChange={e => setStudioFadeOut(e.target.checked)} className="w-4 h-4 accent-blue-500" />
                           <span className="text-sm font-bold">Fade Out</span>
                         </label>
+                        <label className={`flex items-center gap-2 p-3 rounded-xl cursor-pointer border transition-colors ${studioVignette ? 'border-blue-500 bg-blue-500/10' : 'border-gray-200 dark:border-gray-800 bg-gray-50 dark:bg-black'}`}>
+                          <input type="checkbox" checked={studioVignette} onChange={e => setStudioVignette(e.target.checked)} className="w-4 h-4 accent-blue-500" />
+                          <span className="text-sm font-bold">Vignette</span>
+                        </label>
+                        <label className={`flex items-center gap-2 p-3 rounded-xl cursor-pointer border transition-colors ${studioFlipH ? 'border-blue-500 bg-blue-500/10' : 'border-gray-200 dark:border-gray-800 bg-gray-50 dark:bg-black'}`}>
+                          <input type="checkbox" checked={studioFlipH} onChange={e => setStudioFlipH(e.target.checked)} className="w-4 h-4 accent-blue-500" />
+                          <span className="text-sm font-bold">Flip Horizontal</span>
+                        </label>
+                      </div>
+                      <div>
+                        <label className="text-xs font-bold text-gray-500 mb-1 block">Rotation</label>
+                        <select value={studioRotate} onChange={e => setStudioRotate(e.target.value)} className="w-full bg-gray-50 dark:bg-black border border-gray-200 dark:border-gray-800 rounded-xl p-3 text-sm font-medium">
+                          <option value="0">0° (Normal)</option>
+                          <option value="90">90° Clockwise</option>
+                          <option value="180">180°</option>
+                          <option value="270">270° Counter-Clockwise</option>
+                        </select>
                       </div>
                     </div>
 

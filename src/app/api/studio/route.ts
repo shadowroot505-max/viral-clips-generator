@@ -32,6 +32,10 @@ export async function POST(req: NextRequest) {
     const pipPosition = (formData.get("pipPosition") as string) || "bottom";
     const logoPosition = (formData.get("logoPosition") as string) || "top-right";
     const audioTrackVol = parseInt(formData.get("audioTrackVol") as string) || 50;
+    const vignette = formData.get("vignette") === "true";
+    const flipH = formData.get("flipH") === "true";
+    const rotate = (formData.get("rotate") as string) || "0";
+    const textPosition = (formData.get("textPosition") as string) || "bottom";
     const pipVideoFile = formData.get("pipVideo") as File | null;
     const logoFile = formData.get("logo") as File | null;
     const audioTrackFile = formData.get("audioTrack") as File | null;
@@ -229,7 +233,23 @@ export async function POST(req: NextRequest) {
       const fontOpt = (process.platform === "win32" && fs.existsSync("C:\\Windows\\Fonts\\arial.ttf"))
         ? ":fontfile='C\\:/Windows/Fonts/arial.ttf'"
         : "";
-      vfFilters.push(`drawtext=text='${escapedText}'${fontOpt}:fontcolor=white:fontsize=72:x=(w-text_w)/2:y=(h-text_h)/2+200:box=1:boxcolor=black@0.5:boxborderw=10`);
+      const yPos = textPosition === "top" ? "80" : textPosition === "center" ? "(h-text_h)/2" : "h-text_h-100";
+      vfFilters.push(`drawtext=text='${escapedText}'${fontOpt}:fontcolor=white:fontsize=72:x=(w-text_w)/2:y=${yPos}:box=1:boxcolor=black@0.5:boxborderw=10`);
+    }
+
+    // Vignette, Flip Horizontal & Rotation
+    if (vignette) {
+      vfFilters.push("vignette=PI/4");
+    }
+    if (flipH) {
+      vfFilters.push("hflip");
+    }
+    if (rotate === "90") {
+      vfFilters.push("transpose=1");
+    } else if (rotate === "180") {
+      vfFilters.push("transpose=2,transpose=2");
+    } else if (rotate === "270") {
+      vfFilters.push("transpose=2");
     }
 
     // Speed Change
