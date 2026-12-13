@@ -87,7 +87,12 @@ export default function Home() {
   const [studioBlurBg, setStudioBlurBg] = useState(false);
   const [studioMuteAudio, setStudioMuteAudio] = useState(false);
   const [studioFilmGrain, setStudioFilmGrain] = useState(false);
+  const [studioCurrentTime, setStudioCurrentTime] = useState(0);
+  const [studioIsPlaying, setStudioIsPlaying] = useState(false);
+  const [studioTimelineZoom, setStudioTimelineZoom] = useState(1);
+  const [draggingHandle, setDraggingHandle] = useState<"playhead" | "in" | "out" | null>(null);
   const studioVideoRef = useRef<HTMLVideoElement | null>(null);
+  const timelineRef = useRef<HTMLDivElement | null>(null);
   // ── Automation Queue State ──
   const [queue, setQueue] = useState<QueueItem[]>([]);
   
@@ -688,9 +693,26 @@ export default function Home() {
                   <div className="space-y-4">
                     <div className="bg-black aspect-video rounded-3xl overflow-hidden border border-gray-800 relative flex items-center justify-center lg:w-2/3 mx-auto">
                       {studioOutput ? (
-                        <video ref={studioVideoRef} src={studioOutput} controls className="w-full h-full object-contain" autoPlay />
+                        <video
+                          ref={studioVideoRef}
+                          src={studioOutput}
+                          controls
+                          className="w-full h-full object-contain"
+                          autoPlay
+                          onTimeUpdate={(e) => setStudioCurrentTime(e.currentTarget.currentTime)}
+                          onPlay={() => setStudioIsPlaying(true)}
+                          onPause={() => setStudioIsPlaying(false)}
+                        />
                       ) : studioFileUrl ? (
-                        <video ref={studioVideoRef} src={studioFileUrl} controls className="w-full h-full object-contain" />
+                        <video
+                          ref={studioVideoRef}
+                          src={studioFileUrl}
+                          controls
+                          className="w-full h-full object-contain"
+                          onTimeUpdate={(e) => setStudioCurrentTime(e.currentTarget.currentTime)}
+                          onPlay={() => setStudioIsPlaying(true)}
+                          onPause={() => setStudioIsPlaying(false)}
+                        />
                       ) : (
                         <div className="text-center text-gray-500 flex flex-col items-center">
                           <Video className="w-16 h-16 mb-4 opacity-50" />
@@ -792,59 +814,181 @@ export default function Home() {
                           <span className="px-3 py-1.5 bg-blue-500/10 text-blue-500 rounded-lg text-xs font-bold">🔊 {studioMeta.audioCodec.toUpperCase()}{studioMeta.audioChannels > 0 ? ` · ${studioMeta.audioChannels}ch` : ''}</span>
                         </div>
 
-                        {/* Video Track: Thumbnail Strip + Interactive Scrubber */}
-                        <div className="bg-zinc-900 rounded-2xl p-3 border border-gray-800 space-y-2">
-                          <div className="flex items-center justify-between text-xs font-bold text-purple-400">
+                        {/* ── CapCut-Style Interactive Multi-Track Timeline ── */}
+                        <div className="bg-zinc-950 rounded-2xl p-4 border border-gray-800 space-y-3 select-none">
+                          {/* Transport & Timeline Toolbar */}
+                          <div className="flex flex-wrap items-center justify-between gap-2 pb-2 border-b border-gray-800">
                             <div className="flex items-center gap-2">
-                              <Video className="w-3.5 h-3.5" />
-                              <span>Video Track</span>
-                            </div>
-                            <div className="flex items-center gap-2 text-[11px]">
-                              <button type="button" onClick={() => { if (studioVideoRef.current) studioVideoRef.current.currentTime = parseFloat(studioStartTime) || 0; }} className="px-2 py-0.5 rounded bg-purple-500/20 hover:bg-purple-500/30 text-purple-300">
-                                Jump In ({studioStartTime || 0}s)
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  const v = studioVideoRef.current;
+                                  if (!v) return;
+                                  if (v.paused) v.play();
+                                  else v.pause();
+                                }}
+                                className="px-3 py-1.5 rounded-lg bg-yellow-500 text-black font-bold text-xs flex items-center gap-1 hover:bg-yellow-400"
+                              >
+                                <Play className="w-3.5 h-3.5" />
+                                {studioIsPlaying ? "Pause" : "Play"}
                               </button>
-                              <button type="button" onClick={() => { if (studioVideoRef.current) studioVideoRef.current.currentTime = parseFloat(studioEndTime) || studioMeta.duration; }} className="px-2 py-0.5 rounded bg-purple-500/20 hover:bg-purple-500/30 text-purple-300">
-                                Jump Out ({studioEndTime || studioMeta.duration}s)
-                              </button>
+                              <span className="text-xs font-mono text-gray-300 bg-zinc-900 px-2.5 py-1 rounded-lg border border-gray-800">
+                                {studioCurrentTime.toFixed(1)}s / {studioMeta.duration}s
+                              </span>
                             </div>
-                          </div>
-                          {studioThumbnails.length > 0 ? (
-                            <div className="flex gap-0.5 rounded-lg overflow-hidden">
-                              {studioThumbnails.map((thumb, i) => (
-                                <img key={i} src={thumb} alt={`frame ${i}`} className="h-16 flex-1 object-cover" />
-                              ))}
-                            </div>
-                          ) : (
-                            <div className="h-16 bg-zinc-800 rounded-lg flex items-center justify-center text-xs text-gray-500">No frames extracted</div>
-                          )}
-                          <div className="grid grid-cols-2 gap-3 pt-1">
-                            <div>
-                              <label className="text-[10px] font-bold text-gray-400 block">In Point: {studioStartTime || 0}s</label>
-                              <input type="range" min="0" max={studioMeta.duration} step="0.5" value={studioStartTime || "0"} onChange={e => { setStudioStartTime(e.target.value); if (studioVideoRef.current) studioVideoRef.current.currentTime = parseFloat(e.target.value); }} className="w-full accent-purple-500" />
-                            </div>
-                            <div>
-                              <label className="text-[10px] font-bold text-gray-400 block">Out Point: {studioEndTime || studioMeta.duration}s</label>
-                              <input type="range" min="0" max={studioMeta.duration} step="0.5" value={studioEndTime || String(studioMeta.duration)} onChange={e => { setStudioEndTime(e.target.value); if (studioVideoRef.current) studioVideoRef.current.currentTime = parseFloat(e.target.value); }} className="w-full accent-purple-500" />
-                            </div>
-                          </div>
-                        </div>
 
-                        {/* Audio Track: Waveform */}
-                        <div className="bg-zinc-900 rounded-2xl p-3 border border-gray-800 space-y-2">
-                          <div className="flex items-center justify-between">
-                            <div className="flex items-center gap-2 text-xs font-bold text-blue-400">
-                              <span>🔊</span>
-                              <span>Audio Track</span>
+                            <div className="flex items-center gap-2">
+                              <button
+                                type="button"
+                                onClick={() => setStudioStartTime(studioCurrentTime.toFixed(1))}
+                                className="px-2.5 py-1 rounded-lg bg-zinc-900 hover:bg-zinc-800 border border-gray-700 text-[11px] font-bold text-yellow-400 flex items-center gap-1"
+                                title="Set In Point to Playhead"
+                              >
+                                <Scissors className="w-3 h-3" /> Set In
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => setStudioEndTime(studioCurrentTime.toFixed(1))}
+                                className="px-2.5 py-1 rounded-lg bg-zinc-900 hover:bg-zinc-800 border border-gray-700 text-[11px] font-bold text-yellow-400 flex items-center gap-1"
+                                title="Set Out Point to Playhead"
+                              >
+                                <Scissors className="w-3 h-3" /> Set Out
+                              </button>
+                              <div className="flex items-center gap-1 bg-zinc-900 rounded-lg px-2 py-1 border border-gray-800">
+                                <span className="text-[10px] text-gray-400 font-bold">Zoom</span>
+                                {[1, 2, 4].map((z) => (
+                                  <button
+                                    key={z}
+                                    type="button"
+                                    onClick={() => setStudioTimelineZoom(z)}
+                                    className={`px-1.5 py-0.5 rounded text-[10px] font-bold ${studioTimelineZoom === z ? "bg-yellow-500 text-black" : "text-gray-400 hover:text-white"}`}
+                                  >
+                                    {z}x
+                                  </button>
+                                ))}
+                              </div>
                             </div>
-                            {studioAudioUrl && (
-                              <a href={studioAudioUrl} download="extracted_audio.aac" className="text-[10px] font-bold text-blue-500 hover:underline">Download Audio</a>
-                            )}
                           </div>
-                          {studioWaveform ? (
-                            <img src={studioWaveform} alt="Audio Waveform" className="w-full h-[60px] rounded-lg object-cover" />
-                          ) : (
-                            <div className="h-[60px] bg-zinc-800 rounded-lg flex items-center justify-center text-xs text-gray-500">{studioAudioUrl ? 'Waveform unavailable' : 'No audio track detected'}</div>
-                          )}
+
+                          {/* Scrollable Timeline Tracks */}
+                          <div className="overflow-x-auto pb-2">
+                            <div
+                              ref={timelineRef}
+                              style={{ width: `${studioTimelineZoom * 100}%`, minWidth: "100%" }}
+                              className="relative space-y-2 cursor-pointer"
+                              onPointerDown={(e) => {
+                                if (!timelineRef.current || !studioMeta?.duration) return;
+                                const rect = timelineRef.current.getBoundingClientRect();
+                                const pct = Math.max(0, Math.min(1, (e.clientX - rect.left) / rect.width));
+                                const t = pct * studioMeta.duration;
+                                setDraggingHandle("playhead");
+                                setStudioCurrentTime(t);
+                                if (studioVideoRef.current) studioVideoRef.current.currentTime = t;
+                              }}
+                              onPointerMove={(e) => {
+                                if (!draggingHandle || !timelineRef.current || !studioMeta?.duration) return;
+                                const rect = timelineRef.current.getBoundingClientRect();
+                                const pct = Math.max(0, Math.min(1, (e.clientX - rect.left) / rect.width));
+                                const t = Number((pct * studioMeta.duration).toFixed(1));
+                                const inT = parseFloat(studioStartTime) || 0;
+                                const outT = parseFloat(studioEndTime) || studioMeta.duration;
+
+                                if (draggingHandle === "playhead") {
+                                  setStudioCurrentTime(t);
+                                  if (studioVideoRef.current) studioVideoRef.current.currentTime = t;
+                                } else if (draggingHandle === "in") {
+                                  const clamped = Math.min(t, Math.max(0, outT - 0.5));
+                                  setStudioStartTime(String(clamped));
+                                  if (studioVideoRef.current) studioVideoRef.current.currentTime = clamped;
+                                } else if (draggingHandle === "out") {
+                                  const clamped = Math.max(t, Math.min(studioMeta.duration, inT + 0.5));
+                                  setStudioEndTime(String(clamped));
+                                  if (studioVideoRef.current) studioVideoRef.current.currentTime = clamped;
+                                }
+                              }}
+                              onPointerUp={() => setDraggingHandle(null)}
+                              onPointerLeave={() => setDraggingHandle(null)}
+                            >
+                              {/* Time Ruler */}
+                              <div className="h-5 flex justify-between items-end text-[10px] font-mono text-gray-500 border-b border-gray-800 px-1">
+                                {Array.from({ length: 6 }, (_, i) => (
+                                  <span key={i}>{((studioMeta.duration / 5) * i).toFixed(1)}s</span>
+                                ))}
+                              </div>
+
+                              {/* Video Track with Draggable In/Out Handles */}
+                              <div className="relative h-16 bg-zinc-900 rounded-lg overflow-hidden border border-gray-800">
+                                {studioThumbnails.length > 0 ? (
+                                  <div className="flex h-full w-full">
+                                    {studioThumbnails.map((thumb, i) => (
+                                      <img key={i} src={thumb} alt={`frame ${i}`} className="h-full flex-1 object-cover pointer-events-none" />
+                                    ))}
+                                  </div>
+                                ) : (
+                                  <div className="h-full flex items-center justify-center text-xs text-gray-500">Video Track</div>
+                                )}
+
+                                {(() => {
+                                  const dur = studioMeta.duration || 1;
+                                  const inPct = Math.max(0, Math.min(100, ((parseFloat(studioStartTime) || 0) / dur) * 100));
+                                  const outPct = Math.max(inPct, Math.min(100, ((parseFloat(studioEndTime) || dur) / dur) * 100));
+                                  return (
+                                    <>
+                                      {/* Dimmed excluded areas */}
+                                      <div style={{ width: `${inPct}%` }} className="absolute inset-y-0 left-0 bg-black/70 pointer-events-none" />
+                                      <div style={{ left: `${outPct}%`, right: 0 }} className="absolute inset-y-0 bg-black/70 pointer-events-none" />
+                                      {/* Active Trim Box */}
+                                      <div
+                                        style={{ left: `${inPct}%`, width: `${outPct - inPct}%` }}
+                                        className="absolute inset-y-0 border-y-2 border-yellow-500 pointer-events-none"
+                                      />
+                                      {/* Left In Handle */}
+                                      <div
+                                        style={{ left: `calc(${inPct}% - 6px)` }}
+                                        onPointerDown={(e) => { e.stopPropagation(); setDraggingHandle("in"); }}
+                                        className="absolute inset-y-0 w-3 bg-yellow-500 hover:bg-yellow-400 cursor-ew-resize z-20 flex items-center justify-center rounded-l"
+                                        title="Drag In Point"
+                                      >
+                                        <div className="w-0.5 h-6 bg-black/60 rounded" />
+                                      </div>
+                                      {/* Right Out Handle */}
+                                      <div
+                                        style={{ left: `calc(${outPct}% - 6px)` }}
+                                        onPointerDown={(e) => { e.stopPropagation(); setDraggingHandle("out"); }}
+                                        className="absolute inset-y-0 w-3 bg-yellow-500 hover:bg-yellow-400 cursor-ew-resize z-20 flex items-center justify-center rounded-r"
+                                        title="Drag Out Point"
+                                      >
+                                        <div className="w-0.5 h-6 bg-black/60 rounded" />
+                                      </div>
+                                    </>
+                                  );
+                                })()}
+                              </div>
+
+                              {/* Audio Track */}
+                              <div className="bg-zinc-900 rounded-lg p-2 border border-gray-800 space-y-1">
+                                <div className="flex items-center justify-between">
+                                  <span className="text-[10px] font-bold text-blue-400">🔊 Audio Track</span>
+                                  {studioAudioUrl && (
+                                    <a href={studioAudioUrl} download="extracted_audio.aac" onClick={(e) => e.stopPropagation()} className="text-[10px] font-bold text-blue-500 hover:underline">Download Audio</a>
+                                  )}
+                                </div>
+                                {studioWaveform ? (
+                                  <img src={studioWaveform} alt="Audio Waveform" className="w-full h-12 rounded object-cover pointer-events-none" />
+                                ) : (
+                                  <div className="h-12 bg-zinc-800 rounded flex items-center justify-center text-xs text-gray-500">{studioAudioUrl ? 'Waveform unavailable' : 'No audio track detected'}</div>
+                                )}
+                              </div>
+
+                              {/* Playhead Line */}
+                              <div
+                                style={{ left: `${Math.max(0, Math.min(100, (studioCurrentTime / (studioMeta.duration || 1)) * 100))}%` }}
+                                className="absolute top-0 bottom-0 w-0.5 bg-white shadow-[0_0_8px_rgba(255,255,255,0.8)] pointer-events-none z-30"
+                              >
+                                <div className="w-3 h-3 bg-white rounded-full -ml-[5px] -mt-1 shadow" />
+                              </div>
+                            </div>
+                          </div>
                         </div>
                       </div>
                     )}
