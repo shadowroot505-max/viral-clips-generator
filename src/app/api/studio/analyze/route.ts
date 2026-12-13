@@ -22,6 +22,21 @@ export async function POST(req: NextRequest) {
     if (!fs.existsSync(RAW_VIDEOS_DIR)) fs.mkdirSync(RAW_VIDEOS_DIR, { recursive: true });
     if (!fs.existsSync(OUTPUT_VIDEOS_DIR)) fs.mkdirSync(OUTPUT_VIDEOS_DIR, { recursive: true });
 
+    // Clean up stale studio_* files older than 1 hour to prevent ENOSPC
+    const now = Date.now();
+    for (const dir of [RAW_VIDEOS_DIR, OUTPUT_VIDEOS_DIR]) {
+      try {
+        for (const f of fs.readdirSync(dir)) {
+          if (!f.startsWith("studio_")) continue;
+          const p = path.join(dir, f);
+          const st = fs.statSync(p);
+          if (now - st.mtimeMs > 3600000) {
+            fs.unlinkSync(p);
+          }
+        }
+      } catch {}
+    }
+
     // Save uploaded file
     const buffer = Buffer.from(await file.arrayBuffer());
     const fileId = crypto.randomBytes(8).toString("hex");
@@ -45,54 +60,46 @@ export async function POST(req: NextRequest) {
       if (stream.codec_type === "audio" && !audioStream) audioStream = stream;
     }
 
-    // 2. Extract audio track as separate file
+    // 2, 3, 4: Run audio extraction, waveform generation, and thumbnails in parallel
     const audioFileName = `studio_audio_${fileId}.aac`;
     const audioPath = path.join(OUTPUT_VIDEOS_DIR, audioFileName);
-    let hasAudio = false;
-    if (audioStream) {
-      try {
-        await execAsync(`ffmpeg -y -i "${inputPath}" -vn -c:a aac -b:a 192k "${audioPath}"`);
-        hasAudio = true;
-      } catch {
-        hasAudio = false;
-      }
-    }
 
-    // 3. Generate audio waveform image
     const waveformFileName = `studio_waveform_${fileId}.png`;
     const waveformPath = path.join(OUTPUT_VIDEOS_DIR, waveformFileName);
-    let hasWaveform = false;
-    if (hasAudio) {
-      try {
-        // Generate a wide waveform image: blue wave on transparent-ish dark background
-        await execAsync(
-          `ffmpeg -y -i "${inputPath}" -filter_complex "aformat=channel_layouts=mono,showwavespic=s=1200x120:colors=#3b82f6" -frames:v 1 "${waveformPath}"`
-        );
-        hasWaveform = true;
-      } catch {
-        hasWaveform = false;
-      }
-    }
 
-    // 4. Generate thumbnail strip (5 frames evenly spaced)
-    const thumbnails: string[] = [];
-    if (duration > 0) {
-      const thumbCount = Math.min(8, Math.max(4, Math.floor(duration / 5)));
-      const interval = duration / thumbCount;
-      for (let i = 0; i < thumbCount; i++) {
-        const ts = (interval * i + interval / 2).toFixed(2);
-        const thumbName = `studio_thumb_${fileId}_${i}.jpg`;
-        const thumbPath = path.join(OUTPUT_VIDEOS_DIR, thumbName);
-        try {
-          await execAsync(
-            `ffmpeg -y -ss ${ts} -i "${inputPath}" -frames:v 1 -vf "scale=160:-1" -q:v 5 "${thumbPath}"`
-          );
-          thumbnails.push(`/api/media/outputs/${thumbName}`);
-        } catch {
-          // skip this thumbnail
-        }
-      }
-    }
+    const audioTask = audioStream
+      ? execAsync(`ffmpeg -y -i "${inputPath}" -vn -c:a aac -b:a 192k "${audioPath}"`)
+          .then(() => true)
+          .catch(() => false)
+      : Promise.resolve(false);
+
+    const waveformTask = audioStream
+      ? execAsync(
+          `ffmpeg -y -i "${inputPath}" -filter_complex "aformat=channel_layouts=mono,showwavespic=s=1200x120:colors=#3b82f6" -frames:v 1 "${waveformPath}"`
+        )
+          .then(() => true)
+          .catch(() => false)
+      : Promise.resolve(false);
+
+    const thumbCount = duration > 0 ? Math.min(8, Math.max(4, Math.floor(duration / 5))) : 0;
+    const interval = thumbCount > 0 ? duration / thumbCount : 0;
+    const thumbTasks = Array.from({ length: thumbCount }, (_, i) => {
+      const ts = (interval * i + interval / 2).toFixed(2);
+      const thumbName = `studio_thumb_${fileId}_${i}.jpg`;
+      const thumbPath = path.join(OUTPUT_VIDEOS_DIR, thumbName);
+      return execAsync(
+        `ffmpeg -y -ss ${ts} -i "${inputPath}" -frames:v 1 -vf "scale=160:-1" -q:v 5 "${thumbPath}"`
+      )
+        .then(() => `/api/media/outputs/${thumbName}`)
+        .catch(() => null);
+    });
+
+    const [hasAudio, hasWaveform, thumbResults] = await Promise.all([
+      audioTask,
+      waveformTask,
+      Promise.all(thumbTasks),
+    ]);
+    const thumbnails = thumbResults.filter((t): t is string => t !== null);
 
     // Parse frame rate
     let fps = 0;

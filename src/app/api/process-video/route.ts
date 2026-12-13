@@ -9,11 +9,10 @@ import fs from "fs";
 import { exec } from "child_process";
 import { detectHooksHeuristically } from "@/lib/heuristicEngine";
 import { CAPTION_STYLES, generateSRT, CaptionStyleName } from "@/lib/captionStyles";
+import { getFfmpegPath, getFfprobePath } from "@/lib/ffmpeg";
 
-// FFmpeg binary paths (installed via winget)
-const FFMPEG_BIN = "C:\\Users\\LENOVO\\AppData\\Local\\Microsoft\\WinGet\\Packages\\Gyan.FFmpeg_Microsoft.Winget.Source_8wekyb3d8bbwe\\ffmpeg-9.0-full_build\\bin";
-const FFMPEG_PATH = join(FFMPEG_BIN, "ffmpeg.exe");
-const FFPROBE_PATH = join(FFMPEG_BIN, "ffprobe.exe");
+const FFMPEG_PATH = getFfmpegPath();
+const FFPROBE_PATH = getFfprobePath();
 
 ffmpeg.setFfmpegPath(FFMPEG_PATH);
 ffmpeg.setFfprobePath(FFPROBE_PATH);
@@ -26,9 +25,9 @@ const openRouter = new OpenAI({
 });
 
 const FREE_VISION_MODELS = [
-  "nvidia/nemotron-nano-12b-v2-vl:free",
   "google/gemma-4-26b-a4b-it:free",
   "google/gemma-4-31b-it:free",
+  "nvidia/nemotron-nano-12b-v2-vl:free",
 ];
 
 const HOOK_PROMPT = `You are analyzing frames extracted from a video. The frames are evenly spaced across the video's timeline.
@@ -62,8 +61,7 @@ const TRANSCRIBE_PROMPT = `Transcribe the speech in this audio. Return a JSON ar
 Keep segments short for a caption/subtitle effect. If there is no speech, return an empty array [].
 Output ONLY the raw JSON array.`;
 
-// ============== HELPER: Safe JSON extraction from AI response ==============
-
+// Helper: safe JSON extraction from AI response
 function extractJSON(raw: string): any[] {
   let text = raw || "[]";
   text = text.replace(/```json/gi, "").replace(/```/g, "").trim();
@@ -74,28 +72,20 @@ function extractJSON(raw: string): any[] {
   return JSON.parse(text);
 }
 
-// ============== SSE Helper ==============
-
-type SSESender = (data: { progress: number; step: string; message: string }) => void;
-
 // ============== MAIN HANDLER (SSE Streaming) ==============
 
 export async function POST(req: NextRequest) {
   const encoder = new TextEncoder();
 
-  // Parse form data BEFORE creating the stream (cannot read body twice)
   const formData = await req.formData();
   const file = formData.get("video") as File;
-  const mode = formData.get("mode") as string || "engine";
+  const mode = (formData.get("mode") as string) || "engine";
   const captionStyle = (formData.get("captionStyle") as CaptionStyleName) || "none";
-  const platform = formData.get("platform") as string || "vertical";
+  const platform = (formData.get("platform") as string) || "vertical";
   const enhance = formData.get("enhance") === "true";
-  const quality = formData.get("quality") as string || "standard";
-  const watermark = formData.get("watermark") as string || "";
+  const quality = (formData.get("quality") as string) || "standard";
+  const watermark = (formData.get("watermark") as string) || "";
   const autoZoom = formData.get("autoZoom") === "true";
-  const silenceRemoval = formData.get("silenceRemoval") === "true";
-  const faceTracking = formData.get("faceTracking") === "true";
-  const hormoziSubs = formData.get("hormoziSubs") === "true";
   const bgMusicFile = formData.get("bgMusic") as File | null;
 
   if (!file) {
@@ -108,7 +98,7 @@ export async function POST(req: NextRequest) {
         try {
           controller.enqueue(encoder.encode(`data: ${JSON.stringify(data)}\n\n`));
         } catch (e) {
-          // Stream may have been closed
+          // Stream may have closed
         }
       };
 
@@ -121,13 +111,26 @@ export async function POST(req: NextRequest) {
         console.log(`\n=== Processing Video ===`);
         console.log(`Mode: ${mode} | Captions: ${captionStyle} | Platform: ${platform} | Enhance: ${enhance}`);
 
-        const bytes = await file.arrayBuffer();
-        const buffer = Buffer.from(bytes);
-
         const uploadsDir = join(process.cwd(), "public", "uploads");
         const outputsDir = join(process.cwd(), "public", "outputs");
         await mkdir(uploadsDir, { recursive: true });
         await mkdir(outputsDir, { recursive: true });
+
+        // Clean up stale files older than 1 hour to prevent disk space exhaustion
+        try {
+          const files = await readdir(uploadsDir);
+          const now = Date.now();
+          for (const f of files) {
+            const p = join(uploadsDir, f);
+            const st = fs.statSync(p);
+            if (now - st.mtimeMs > 3600000) {
+              await unlink(p).catch(() => {});
+            }
+          }
+        } catch {}
+
+        const bytes = await file.arrayBuffer();
+        const buffer = Buffer.from(bytes);
 
         const fileId = crypto.randomBytes(8).toString("hex");
         const originalFilename = file.name.replace(/[^a-zA-Z0-9.]/g, "");
@@ -145,7 +148,6 @@ export async function POST(req: NextRequest) {
 
         send({ progress: 10, step: "metadata", message: "Reading video metadata..." });
 
-        // Get video metadata
         const metadata: any = await new Promise((resolve, reject) => {
           ffmpeg.ffprobe(videoPath, (err, data) => {
             if (err) return reject(err);
@@ -160,55 +162,68 @@ export async function POST(req: NextRequest) {
         console.log(`Video: ${inputWidth}x${inputHeight}, duration: ${duration}s`);
 
         // ============== STEP 1: DETECT HOOKS ==============
-        send({ progress: 15, step: "analyzing", message: mode === "engine" ? "Running heuristic engine..." : "AI is analyzing your video..." });
+        send({
+          progress: 15,
+          step: "analyzing",
+          message: mode === "engine" ? "Running heuristic engine..." : "AI is analyzing your video...",
+        });
 
         let timestamps: any[] = [];
 
         if (mode === "engine") {
           timestamps = await detectHooksHeuristically(videoPath);
         } else {
-          timestamps = await detectHooksAI(videoPath, file.type, duration, fileId);
+          try {
+            timestamps = await detectHooksAI(videoPath, file.type, duration, fileId);
+          } catch (aiErr: any) {
+            console.warn("AI Hook detection failed, falling back to heuristic engine:", aiErr.message);
+            send({ progress: 25, step: "analyzing", message: "AI busy, falling back to Heuristic Engine..." });
+            timestamps = await detectHooksHeuristically(videoPath);
+          }
         }
 
         if (!timestamps || timestamps.length === 0) {
           throw new Error("No viral hooks identified.");
         }
 
-        // Validate and clamp timestamps
-        timestamps = timestamps.map(t => ({
-          ...t,
-          start_time: Math.max(0, typeof t.start_time === "string" ? parseFloat(t.start_time) : t.start_time),
-          end_time: Math.min(duration, typeof t.end_time === "string" ? parseFloat(t.end_time) : t.end_time),
-        })).filter(t => t.end_time > t.start_time);
+        timestamps = timestamps
+          .map(t => ({
+            ...t,
+            start_time: Math.max(0, typeof t.start_time === "string" ? parseFloat(t.start_time) : t.start_time),
+            end_time: Math.min(duration, typeof t.end_time === "string" ? parseFloat(t.end_time) : t.end_time),
+          }))
+          .filter(t => t.end_time > t.start_time);
 
         console.log("Validated timestamps:", timestamps);
         send({ progress: 40, step: "hooks_found", message: `Found ${timestamps.length} viral moments! Cutting clips...` });
 
-        // ============== STEP 2: CUT ALL RAW CLIPS IN PARALLEL ==============
+        // ============== STEP 2: CUT RAW CLIPS ==============
         const rawClipPaths: string[] = [];
-        const cutPromises = timestamps.map((hook, i) => {
+        for (let i = 0; i < timestamps.length; i++) {
+          const hook = timestamps[i];
           const clipDuration = (hook.end_time - hook.start_time) || 15;
           const rawClipPath = join(uploadsDir, `raw_${fileId}_${i}.mp4`);
           rawClipPaths.push(rawClipPath);
           tempFiles.push(rawClipPath);
 
-          return runFFmpegCommand([
+          await runFFmpegCommand([
             "-ss", hook.start_time.toString(),
             "-i", videoPath,
             "-t", clipDuration.toString(),
             "-c", "copy",
             "-y", rawClipPath,
-          ]).then(() => console.log(`  Raw clip ${i + 1} cut ✅`));
-        });
+          ]);
+          console.log(`  Raw clip ${i + 1} cut ✓`);
+        }
 
-        await Promise.all(cutPromises);
         send({ progress: 55, step: "clips_cut", message: "Raw clips extracted! Generating captions..." });
 
-        // ============== STEP 3: GENERATE CAPTIONS IN PARALLEL ==============
+        // ============== STEP 3: GENERATE CAPTIONS ==============
         const srtPaths: (string | null)[] = new Array(timestamps.length).fill(null);
 
         if (captionStyle !== "none") {
-          const captionPromises = timestamps.map(async (hook, i) => {
+          for (let i = 0; i < timestamps.length; i++) {
+            const hook = timestamps[i];
             const clipDuration = (hook.end_time - hook.start_time) || 15;
             const srtPath = join(uploadsDir, `subs_${fileId}_${i}.srt`);
             tempFiles.push(srtPath);
@@ -218,7 +233,7 @@ export async function POST(req: NextRequest) {
               if (segments.length > 0) {
                 const srtContent = generateSRT(segments);
                 await writeFile(srtPath, srtContent, "utf-8");
-                console.log(`  Captions for clip ${i + 1} generated (${segments.length} segments) ✅`);
+                console.log(`  Captions for clip ${i + 1} generated (${segments.length} segments) ✓`);
                 srtPaths[i] = srtPath;
               } else {
                 console.log(`  No speech detected in clip ${i + 1}, skipping captions.`);
@@ -226,21 +241,21 @@ export async function POST(req: NextRequest) {
             } catch (captionErr: any) {
               console.error(`  Caption generation for clip ${i + 1} failed:`, captionErr.message);
             }
-          });
-
-          await Promise.all(captionPromises);
+          }
         }
 
-        send({ progress: 75, step: "rendering", message: "Rendering final clips with effects..." });
+        send({ progress: 70, step: "rendering", message: "Rendering final clips with effects..." });
 
-        // ============== STEP 4: RENDER ALL FINAL CLIPS IN PARALLEL ==============
-        const renderPromises = timestamps.map(async (hook, i) => {
+        // ============== STEP 4: RENDER FINAL CLIPS (Sequential for stability) ==============
+        const results: { url: string; reason: string }[] = [];
+
+        for (let i = 0; i < timestamps.length; i++) {
+          const hook = timestamps[i];
           const outputFilename = `clip_${fileId}_${i}.mp4`;
           const outputPath = join(outputsDir, outputFilename);
 
           const filterParts: string[] = [];
           let currentV = "0:v";
-          let currentA = "0:a?";
 
           // Auto-Zoom Filter
           if (autoZoom) {
@@ -248,17 +263,17 @@ export async function POST(req: NextRequest) {
             currentV = "zoomed";
           }
 
-          // Framing Filter
+          // Framing Filter - Safe scaling that avoids odd dimensions or crop errors
           if (platform === "vertical") {
-            filterParts.push(`[${currentV}]scale=-2:1920,crop=1080:1920[framed]`);
+            filterParts.push(`[${currentV}]scale=1080:1920:force_original_aspect_ratio=increase,crop=1080:1920[framed]`);
           } else if (platform === "square") {
-            filterParts.push(`[${currentV}]scale=-2:1080,crop=1080:1080[framed]`);
+            filterParts.push(`[${currentV}]scale=1080:1080:force_original_aspect_ratio=increase,crop=1080:1080[framed]`);
           } else {
             filterParts.push(`[${currentV}]scale=1920:1080:force_original_aspect_ratio=decrease,pad=1920:1080:(ow-iw)/2:(oh-ih)/2[framed]`);
           }
           currentV = "framed";
 
-          // Cinematic Enhancement Filter (Denoise, S-Curve, Color Balance, Saturation, Sharpen)
+          // Cinematic Enhancement Filter
           if (enhance) {
             filterParts.push(`[${currentV}]hqdn3d=3:2:4:4,curves=all='0/0 0.2/0.15 0.8/0.85 1/1',colorbalance=rs=0.05:bs=-0.05:rm=0.05:bm=-0.05,eq=saturation=1.35:gamma=1.05:brightness=0.01,unsharp=3:3:1.2:3:3:0.2[enhanced]`);
             currentV = "enhanced";
@@ -273,14 +288,16 @@ export async function POST(req: NextRequest) {
             currentV = "captioned";
           }
 
-          // Watermark Filter
+          // Watermark Filter (Windows fontfile compatibility)
           if (watermark) {
-            const escapedWm = watermark.replace(/'/g, "").replace(/:/g, ""); // basic sanitize
-            filterParts.push(`[${currentV}]drawtext=text='${escapedWm}':fontcolor=white@0.5:fontsize=48:x=w-tw-20:y=h-th-20[watermarked]`);
+            const escapedWm = watermark.replace(/'/g, "").replace(/:/g, "");
+            const fontOpt = (process.platform === "win32" && fs.existsSync("C:\\Windows\\Fonts\\arial.ttf"))
+              ? ":fontfile='C\\:/Windows/Fonts/arial.ttf'"
+              : "";
+            filterParts.push(`[${currentV}]drawtext=text='${escapedWm}'${fontOpt}:fontcolor=white@0.5:fontsize=48:x=w-tw-20:y=h-th-20[watermarked]`);
             currentV = "watermarked";
           }
-          
-          // Connect final video output
+
           filterParts.push(`[${currentV}]null[final_v]`);
 
           // Background Music Mixing
@@ -288,19 +305,18 @@ export async function POST(req: NextRequest) {
           if (bgMusicPath) {
             ffmpegArgs.push("-i", bgMusicPath);
             filterParts.push(`[1:a]volume=0.1[bgm];[0:a][bgm]amix=inputs=2:duration=first:dropout_transition=2[final_a]`);
-            currentA = "final_a";
           }
 
           const filterGraph = filterParts.join(";");
           ffmpegArgs.push("-filter_complex", filterGraph);
           ffmpegArgs.push("-map", "[final_v]");
           ffmpegArgs.push("-map", bgMusicPath ? "[final_a]" : "0:a?");
-          
-          // Quality and Codec settings
+
           const crf = quality === "high" ? "18" : "23";
           ffmpegArgs.push(
             "-c:v", "libx264",
             "-preset", "veryfast",
+            "-pix_fmt", "yuv420p",
             "-crf", crf,
             "-c:a", "aac",
             "-b:a", "128k",
@@ -309,23 +325,19 @@ export async function POST(req: NextRequest) {
           );
 
           await runFFmpegCommand(ffmpegArgs);
-          console.log(`  Final render clip ${i + 1} complete ✅`);
+          console.log(`  Final render clip ${i + 1} complete ✓`);
 
-          // Send per-clip progress
-          const clipProgress = 75 + Math.round((i + 1) / timestamps.length * 20);
-          send({ progress: clipProgress, step: "rendering", message: `Rendered clip ${i + 1} of ${timestamps.length}...` });
+          const clipProgress = 70 + Math.round(((i + 1) / timestamps.length) * 28);
+          send({
+            progress: clipProgress,
+            step: "rendering",
+            message: `Rendered clip ${i + 1} of ${timestamps.length}...`,
+          });
 
-          return {
+          results.push({
             url: `/outputs/${outputFilename}`,
             reason: hook.reason || "High engagement potential detected.",
-          };
-        });
-
-        const results = await Promise.all(renderPromises);
-
-        // Cleanup temp files
-        for (const tmp of tempFiles) {
-          await unlink(tmp).catch(() => {});
+          });
         }
 
         console.log(`\n=== Done! Generated ${results.length} clips ===\n`);
@@ -333,10 +345,16 @@ export async function POST(req: NextRequest) {
 
       } catch (error: any) {
         console.error("Video processing error:", error);
-        for (const tmp of tempFiles) {
-          await unlink(tmp).catch(() => {});
-        }
         send({ progress: -1, step: "error", message: error.message || "Failed to process video" });
+      } finally {
+        // Guarantee temp files cleanup
+        for (const tmp of tempFiles) {
+          try {
+            if (fs.existsSync(tmp)) {
+              await unlink(tmp);
+            }
+          } catch {}
+        }
       }
 
       controller.close();
@@ -361,9 +379,9 @@ async function detectHooksAI(
   duration: number,
   fileId: string
 ): Promise<any[]> {
-  // Try Gemini first
+  // 1. Try Gemini
   try {
-    console.log("Attempting Gemini (gemini-2.0-flash)...");
+    console.log("Attempting Gemini (gemini-3.8-flash)...");
 
     const uploadResponse = await gemini.files.upload({
       file: videoPath,
@@ -386,7 +404,7 @@ async function detectHooksAI(
     if (!isReady) throw new Error("Timeout waiting for Gemini.");
 
     const response = await gemini.models.generateContent({
-      model: "gemini-2.0-flash",
+      model: "gemini-3.8-flash",
       contents: [{
         role: "user",
         parts: [
@@ -398,65 +416,70 @@ async function detectHooksAI(
     });
 
     const timestamps = extractJSON(response.text || "[]");
-    console.log("✅ Gemini extracted timestamps:", timestamps);
-    return timestamps;
+    if (timestamps.length > 0) {
+      console.log("✓ Gemini extracted timestamps:", timestamps);
+      return timestamps;
+    }
   } catch (geminiError: any) {
-    console.error("❌ Gemini failed:", geminiError.message);
+    console.warn("Gemini failed:", geminiError.message);
   }
 
-  // Fallback: OpenRouter with compressed frames
-  console.log("Falling back to OpenRouter...");
+  // 2. Fallback: OpenRouter with extracted frames
+  console.log("Falling back to OpenRouter vision models...");
   const framesDir = join(process.cwd(), "public", "uploads", `frames_${fileId}`);
   await mkdir(framesDir, { recursive: true });
 
-  const frameCount = 5;
-  const interval = Math.max(1, Math.floor(duration / frameCount));
+  try {
+    const frameCount = 5;
+    const interval = Math.max(1, Math.floor(duration / frameCount));
 
-  await runFFmpegCommand([
-    "-y",
-    "-i", videoPath,
-    "-vf", `fps=1/${interval},scale=512:-1`,
-    "-q:v", "8",
-    "-frames:v", frameCount.toString(),
-    join(framesDir, "frame_%04d.jpg"),
-  ]);
+    await runFFmpegCommand([
+      "-y",
+      "-i", videoPath,
+      "-vf", `fps=1/${interval},scale=512:-1`,
+      "-q:v", "8",
+      "-frames:v", frameCount.toString(),
+      join(framesDir, "frame_%04d.jpg"),
+    ]);
 
-  const frameFiles = await readdir(framesDir);
-  const sortedFrames = frameFiles.sort().slice(0, frameCount);
+    const frameFiles = await readdir(framesDir);
+    const sortedFrames = frameFiles.sort().slice(0, frameCount);
 
-  const promptText = HOOK_PROMPT
-    .replace("{DURATION}", duration.toFixed(1))
-    .replace("{FRAME_COUNT}", sortedFrames.length.toString());
+    const promptText = HOOK_PROMPT
+      .replace("{DURATION}", duration.toFixed(1))
+      .replace("{FRAME_COUNT}", sortedFrames.length.toString());
 
-  const contentParts: any[] = [{ type: "text", text: promptText }];
-  for (const frameFile of sortedFrames) {
-    const frameBuffer = await fs.promises.readFile(join(framesDir, frameFile));
-    contentParts.push({
-      type: "image_url",
-      image_url: { url: `data:image/jpeg;base64,${frameBuffer.toString("base64")}` },
-    });
-  }
-
-  for (const modelId of FREE_VISION_MODELS) {
-    try {
-      console.log(`  Trying model: ${modelId}`);
-      const completion = await openRouter.chat.completions.create({
-        model: modelId,
-        messages: [{ role: "user", content: contentParts }],
+    const contentParts: any[] = [{ type: "text", text: promptText }];
+    for (const frameFile of sortedFrames) {
+      const frameBuffer = await fs.promises.readFile(join(framesDir, frameFile));
+      contentParts.push({
+        type: "image_url",
+        image_url: { url: `data:image/jpeg;base64,${frameBuffer.toString("base64")}` },
       });
-
-      const timestamps = extractJSON(completion.choices[0].message.content || "[]");
-      console.log(`✅ OpenRouter (${modelId}) extracted timestamps:`, timestamps);
-
-      await fs.promises.rm(framesDir, { recursive: true, force: true });
-      return timestamps;
-    } catch (modelError: any) {
-      console.error(`  ❌ ${modelId} failed:`, modelError.message);
     }
+
+    for (const modelId of FREE_VISION_MODELS) {
+      try {
+        console.log(`  Trying model: ${modelId}`);
+        const completion = await openRouter.chat.completions.create({
+          model: modelId,
+          messages: [{ role: "user", content: contentParts }],
+        });
+
+        const timestamps = extractJSON(completion.choices[0].message.content || "[]");
+        if (timestamps.length > 0) {
+          console.log(`✓ OpenRouter (${modelId}) extracted timestamps:`, timestamps);
+          return timestamps;
+        }
+      } catch (modelError: any) {
+        console.warn(`  ${modelId} failed:`, modelError.message);
+      }
+    }
+  } finally {
+    await fs.promises.rm(framesDir, { recursive: true, force: true }).catch(() => {});
   }
 
-  await fs.promises.rm(framesDir, { recursive: true, force: true });
-  throw new Error("All AI providers failed. Try the Heuristic Engine mode.");
+  throw new Error("All AI vision providers failed. Falling back to Heuristic Engine.");
 }
 
 // ============== CAPTION TRANSCRIPTION ==============
@@ -480,15 +503,15 @@ async function transcribeAudio(
     "-y", audioPath,
   ]);
 
-  // ---- Try Gemini with inline data (fastest) ----
+  // 1. Try Gemini inline audio
   try {
-    console.log(`  Transcribing clip ${clipIndex + 1} audio with Gemini (inline)...`);
+    console.log(`  Transcribing clip ${clipIndex + 1} audio with Gemini...`);
 
     const audioBuffer = await fs.promises.readFile(audioPath);
     const base64Audio = audioBuffer.toString("base64");
 
     const response = await gemini.models.generateContent({
-      model: "gemini-2.0-flash",
+      model: "gemini-3.8-flash",
       contents: [{
         role: "user",
         parts: [
@@ -500,99 +523,16 @@ async function transcribeAudio(
     });
 
     const segments = extractJSON(response.text || "[]");
-    console.log(`  ✅ Gemini transcribed ${segments.length} segments (inline)`);
-
-    await unlink(audioPath).catch(() => {});
-    return segments;
-  } catch (err: any) {
-    console.error(`  ❌ Gemini inline transcription failed:`, err.message);
-  }
-
-  // ---- Fallback: Gemini with file upload ----
-  try {
-    console.log(`  Retrying Gemini with file upload...`);
-
-    const uploadResponse = await gemini.files.upload({
-      file: audioPath,
-      config: { mimeType: "audio/wav" }
-    });
-
-    let isReady = false;
-    let attempts = 0;
-    while (!isReady && attempts < 10) {
-      const fileInfo = await gemini.files.get({ name: uploadResponse.name! });
-      if (fileInfo.state === "ACTIVE") {
-        isReady = true;
-      } else if (fileInfo.state === "FAILED") {
-        throw new Error("Audio processing failed.");
-      } else {
-        await new Promise(r => setTimeout(r, 1500));
-        attempts++;
-      }
+    if (segments.length > 0) {
+      console.log(`  ✓ Gemini transcribed ${segments.length} segments`);
+      await unlink(audioPath).catch(() => {});
+      return segments;
     }
-    if (!isReady) throw new Error("Timeout waiting for audio processing.");
-
-    const response = await gemini.models.generateContent({
-      model: "gemini-2.0-flash",
-      contents: [{
-        role: "user",
-        parts: [
-          { fileData: { fileUri: uploadResponse.uri!, mimeType: "audio/wav" } },
-          { text: TRANSCRIBE_PROMPT },
-        ],
-      }],
-      config: { responseMimeType: "application/json" },
-    });
-
-    const segments = extractJSON(response.text || "[]");
-    console.log(`  ✅ Gemini transcribed ${segments.length} segments (file upload)`);
-
-    await unlink(audioPath).catch(() => {});
-    return segments;
   } catch (err: any) {
-    console.error("  ❌ Gemini file upload transcription failed:", err.message);
+    console.warn(`  Gemini audio transcription failed:`, err.message);
   }
 
-  // ---- Fallback: OpenRouter ----
-  try {
-    console.log("  Falling back to OpenRouter for caption generation...");
-    const fallbackModel = "google/gemma-4-26b-a4b-it:free";
-
-    const audioBuffer = await fs.promises.readFile(audioPath);
-    const base64Audio = audioBuffer.toString("base64");
-
-    const capPrompt = `Transcribe the speech in this audio. Return a JSON array where each element represents a short caption segment (2-6 words each). Each element must have:
-- "start": start time in seconds (number)
-- "end": end time in seconds (number)
-- "text": the spoken words
-
-Keep segments short for a caption/subtitle effect. If there is no speech, return an empty array [].
-Output ONLY the raw JSON array.`;
-
-    const completion = await openRouter.chat.completions.create({
-      model: fallbackModel,
-      messages: [{
-        role: "user",
-        content: [
-          { type: "text", text: capPrompt },
-          {
-            type: "image_url",
-            image_url: { url: `data:audio/wav;base64,${base64Audio}` }
-          }
-        ]
-      }],
-    });
-
-    const segments = extractJSON(completion.choices[0].message.content || "[]");
-    console.log(`    ✅ OpenRouter generated ${segments.length} caption segments`);
-
-    await unlink(audioPath).catch(() => {});
-    return segments;
-  } catch (fallbackErr: any) {
-    console.error("  ❌ OpenRouter caption fallback failed:", fallbackErr.message);
-  }
-
-  // ---- Fallback: Local Whisper ----
+  // 2. Fallback: Local Whisper Model
   try {
     console.log("  Falling back to Local Whisper Model...");
 
@@ -636,15 +576,15 @@ Output ONLY the raw JSON array.`;
       }
     }
 
-    console.log(`    ✅ Local Whisper generated ${segments.length} caption segments`);
+    console.log(`  ✓ Local Whisper generated ${segments.length} caption segments`);
     await unlink(audioPath).catch(() => {});
     return segments;
   } catch (localErr: any) {
-    console.error("  ❌ Local Whisper fallback failed:", localErr.message);
+    console.warn("  Local Whisper fallback failed:", localErr.message);
   }
 
   await unlink(audioPath).catch(() => {});
-  console.log("  ⚠️ All caption generation methods failed. Proceeding without captions.");
+  console.log("  Proceeding without captions.");
   return [];
 }
 
@@ -654,13 +594,13 @@ function runFFmpegCommand(args: string[]): Promise<void> {
   return new Promise((resolve, reject) => {
     const cmd = `"${FFMPEG_PATH}" ${args.map(a => `"${a}"`).join(" ")}`;
 
-    exec(cmd, { timeout: 120000, windowsHide: true, maxBuffer: 1024 * 1024 * 10 }, (error, stdout, stderr) => {
+    exec(cmd, { timeout: 300000, windowsHide: true, maxBuffer: 1024 * 1024 * 50 }, (error, stdout, stderr) => {
       if (error) {
         const lastArg = args[args.length - 1];
-        if (lastArg && fs.existsSync(lastArg)) {
+        if (lastArg && fs.existsSync(lastArg) && fs.statSync(lastArg).size > 1000) {
           resolve();
         } else {
-          reject(new Error(`FFmpeg command failed: ${stderr?.toString().slice(-200) || error.message}`));
+          reject(new Error(`FFmpeg command failed: ${stderr?.toString().slice(-300) || error.message}`));
         }
       } else {
         resolve();

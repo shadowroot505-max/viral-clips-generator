@@ -1,8 +1,9 @@
 import ffmpeg from "fluent-ffmpeg";
 import { predictViralScore, ClipFeatures } from "./training";
+import { getFfmpegPath, getFfprobePath } from "./ffmpeg";
 
-ffmpeg.setFfmpegPath("C:\\Users\\LENOVO\\AppData\\Local\\Microsoft\\WinGet\\Packages\\Gyan.FFmpeg_Microsoft.Winget.Source_8wekyb3d8bbwe\\ffmpeg-9.0-full_build\\bin\\ffmpeg.exe");
-ffmpeg.setFfprobePath("C:\\Users\\LENOVO\\AppData\\Local\\Microsoft\\WinGet\\Packages\\Gyan.FFmpeg_Microsoft.Winget.Source_8wekyb3d8bbwe\\ffmpeg-9.0-full_build\\bin\\ffprobe.exe");
+ffmpeg.setFfmpegPath(getFfmpegPath());
+ffmpeg.setFfprobePath(getFfprobePath());
 
 export interface HookTimestamp {
   start_time: number;

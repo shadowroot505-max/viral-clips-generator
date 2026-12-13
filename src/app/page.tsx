@@ -72,6 +72,7 @@ export default function Home() {
   const [studioAudioTrack, setStudioAudioTrack] = useState<File | null>(null);
   const [studioAudioTrackVol, setStudioAudioTrackVol] = useState("50");
   const [studioProcessing, setStudioProcessing] = useState(false);
+  const [studioFileId, setStudioFileId] = useState<string | null>(null);
   const [studioOutput, setStudioOutput] = useState<string | null>(null);
   const [studioAnalyzing, setStudioAnalyzing] = useState(false);
   const [studioMeta, setStudioMeta] = useState<any>(null);
@@ -184,6 +185,7 @@ export default function Home() {
   // ── Studio: Analyze uploaded video (split tracks) ──
   const analyzeStudioVideo = async (file: File) => {
     setStudioAnalyzing(true);
+    setStudioFileId(null);
     setStudioMeta(null);
     setStudioWaveform(null);
     setStudioAudioUrl(null);
@@ -198,6 +200,9 @@ export default function Home() {
       const data = await res.json();
       if (!res.ok) throw new Error(data.error);
 
+      if (data.fileId) {
+        setStudioFileId(data.fileId);
+      }
       setStudioMeta(data.metadata);
       setStudioWaveform(data.waveform);
       setStudioAudioUrl(data.audio);
@@ -222,7 +227,11 @@ export default function Home() {
     setError(null);
     
     const formData = new FormData();
-    formData.append("video", studioFile);
+    if (studioFileId) {
+      formData.append("fileId", studioFileId);
+    } else {
+      formData.append("video", studioFile);
+    }
     formData.append("startTime", studioStartTime);
     formData.append("endTime", studioEndTime);
     formData.append("crop", studioCrop);
@@ -681,6 +690,7 @@ export default function Home() {
                             const file = e.target.files?.[0];
                             if (file) {
                               setStudioFile(file);
+                              setStudioFileId(null);
                               setStudioFileUrl(URL.createObjectURL(file));
                               setStudioOutput(null);
                               analyzeStudioVideo(file);

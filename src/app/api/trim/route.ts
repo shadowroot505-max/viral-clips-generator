@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { exec } from "child_process";
 import path from "path";
 import crypto from "crypto";
+import { getFfmpegPath } from "@/lib/ffmpeg";
 
 export async function POST(req: NextRequest) {
   try {
@@ -19,7 +20,7 @@ export async function POST(req: NextRequest) {
     const newFilename = `trimmed_${crypto.randomBytes(4).toString("hex")}_${filename}`;
     const outputPath = path.join(process.cwd(), "public", "outputs", newFilename);
 
-    const ffmpegBin = "C:\\Users\\LENOVO\\AppData\\Local\\Microsoft\\WinGet\\Packages\\Gyan.FFmpeg_Microsoft.Winget.Source_8wekyb3d8bbwe\\ffmpeg-9.0-full_build\\bin\\ffmpeg.exe";
+    const ffmpegBin = getFfmpegPath();
 
     const duration = endTime - startTime;
 
