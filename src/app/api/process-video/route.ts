@@ -206,11 +206,12 @@ export async function POST(req: NextRequest) {
           rawClipPaths.push(rawClipPath);
           tempFiles.push(rawClipPath);
 
+          const isMp4Compatible = /\.(mp4|mov|m4v)$/i.test(originalFilename);
           await runFFmpegCommand([
             "-ss", hook.start_time.toString(),
             "-i", videoPath,
             "-t", clipDuration.toString(),
-            "-c", "copy",
+            ...(isMp4Compatible ? ["-c", "copy"] : ["-c:v", "libx264", "-preset", "ultrafast", "-c:a", "aac"]),
             "-y", rawClipPath,
           ]);
           console.log(`  Raw clip ${i + 1} cut ✓`);
@@ -594,7 +595,7 @@ function runFFmpegCommand(args: string[]): Promise<void> {
   return new Promise((resolve, reject) => {
     const cmd = `"${FFMPEG_PATH}" ${args.map(a => `"${a}"`).join(" ")}`;
 
-    exec(cmd, { timeout: 300000, windowsHide: true, maxBuffer: 1024 * 1024 * 50 }, (error, stdout, stderr) => {
+    exec(cmd, { timeout: 3600000, windowsHide: true, maxBuffer: 1024 * 1024 * 100 }, (error, stdout, stderr) => {
       if (error) {
         const lastArg = args[args.length - 1];
         if (lastArg && fs.existsSync(lastArg) && fs.statSync(lastArg).size > 1000) {

@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { updateDb } from "@/lib/db";
 import { RAW_VIDEOS_DIR } from "@/lib/storage";
-import { writeFile } from "fs/promises";
+import { saveUploadedFile } from "@/lib/saveUpload";
 import path from "path";
 import fs from "fs";
 
@@ -21,15 +21,12 @@ export async function POST(req: NextRequest) {
     const addedItems: any[] = [];
 
     for (const file of files) {
-      const bytes = await file.arrayBuffer();
-      const buffer = Buffer.from(bytes);
-      
       const id = Math.random().toString(36).substring(2, 10);
       const ext = path.extname(file.name) || ".mp4";
       const filename = `${id}${ext}`;
       const filepath = path.join(/*turbopackIgnore: true*/ RAW_VIDEOS_DIR, filename);
       
-      await writeFile(filepath, buffer);
+      await saveUploadedFile(file, filepath);
       
       addedItems.push({
         id,

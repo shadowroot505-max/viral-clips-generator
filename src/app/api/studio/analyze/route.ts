@@ -7,7 +7,8 @@ import crypto from "crypto";
 import { RAW_VIDEOS_DIR, OUTPUT_VIDEOS_DIR } from "@/lib/storage";
 import { saveUploadedFile } from "@/lib/saveUpload";
 
-const execAsync = util.promisify(exec);
+const execAsyncRaw = util.promisify(exec);
+const execAsync = (cmd: string) => execAsyncRaw(cmd, { maxBuffer: 1024 * 1024 * 50 });
 
 // Analyze an uploaded video: probe metadata, extract audio, generate waveform
 export async function POST(req: NextRequest) {
